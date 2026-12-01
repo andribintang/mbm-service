@@ -1,0 +1,244 @@
+import { useEffect, useMemo, useState, type ReactNode } from 'react';
+import { useApp, isHORole } from '../lib/store';
+import { api } from '../lib/api';
+import { formatLocalDateID, getUnitPerformedServiceDate, todayYMD, exportUnits, cls } from '../lib/utils';
+import { KENDALA_OPTIONS, MOVE_UNIT_REASONS, SERVICE_CHECKLIST, type Unit, type UnitStatus } from '../types';
+import { CopyButton, DataTable, Field, Modal, StatusBadge, type Column } from './ui';
+
+/** Kolom standar tabel kendaraan: Tgl Servis kosong & Tanggal Kunjungan tampil untuk Gagal Servis. */
+export function unitColumns(opts: { actions?: (u: Unit) => ReactNode; showSPK?: boolean; showBranch?: boolean } = {}): Column<Unit>[] {
+  const cols: Column<Unit>[] = [
+    {
+      key: 'stnkNoPolisi', header: 'No. Polisi',
+      render: (u) => <span className="inline-flex items-center gap-1 font-bold text-slate-800">{u.stnkNoPolisi}<CopyButton text={u.stnkNoPolisi} /></span>,
+    },
+    {
+      key: 'noMesin', header: 'No. Mesin',
+      render: (u) => u.noMesin ? <span className="inline-flex items-center gap-1 font-mono text-xs">{u.noMesin}<CopyButton text={u.noMesin} /></span> : <span className="text-rose-400">-</span>,
+    },
+    { key: 'noRangka', header: 'No. Rangka', render: (u) => <span className="font-mono text-xs">{u.noRangka || <span className="text-rose-400">-</span>}</span> },
+    { key: 'namaType', header: 'Tipe' },
+    { key: 'tahunPembuatan', header: 'Tahun' },
+  ];
+  if (opts.showSPK !== false) cols.push({ key: 'nomorSPK', header: 'No. SPK' });
+  if (opts.showBranch !== false) cols.push({ key: 'branchName', header: 'Bengkel', render: (u) => u.branchName || <span className="text-amber-600">Belum dialokasi</span> });
+  cols.push(
+    { key: 'cabangPNM', header: 'Cabang PNM' },
+    { key: 'unitMekaar', header: 'Unit Mekaar' },
+    { key: 'status', header: 'Status', render: (u) => <StatusBadge status={u.status} /> },
+    { key: 'tglSvc', header: 'Tgl Servis', value: (u) => getUnitPerformedServiceDate(u), render: (u) => (u.status === 'SUDAH SERVIS' ? formatLocalDateID(getUnitPerformedServiceDate(u)) : '') },
+    { key: 'tanggalKunjungan', header: 'Tgl Kunjungan', render: (u) => (u.status === 'TIDAK DAPAT DISERVIS' ? formatLocalDateID(u.tanggalKunjungan) : '') },
+    {
+      key: 'keterangan', header: 'Keterangan',
+      value: (u) => [u.alasanKendala, u.keterangan].filter(Boolean).join(' - '),
+      render: (u) => <span className="block max-w-[240px] truncate text-xs" title={[u.alasanKendala, u.keterangan].filter(Boolean).join(' - ')}>
+        {u.status === 'TIDAK DAPAT DISERVIS' && u.alasanKendala && <b className="text-rose-600">{u.alasanKendala}. </b>}{u.keterangan}
+      </span>,
+    },
+    { key: 'updatedByName', header: 'Diupdate', render: (u) => <span className="text-xs text-slate-500">{u.updatedByName || '-'}</span> },
+  );
+  if (opts.actions) cols.push({ key: '_act', header: 'Aksi', sortable: false, render: (u) => <div className="flex gap-1" onClick={(e) => e.stopPropagation()}>{opts.actions!(u)}</div> });
+  return cols;
+}
+
+/** Tabel unit siap pakai dengan aksi admin (proses servis / kendala / pindah). */
+export function UnitTable({ units, exportName = 'data-kendaraan', showSPK, toolbar, selectable, selected, onSelectedChange, extraActions }: {
+  units: Unit[]; exportName?: string; showSPK?: boolean; toolbar?: ReactNode;
+  selectable?: boolean; selected?: Set<string>; onSelectedChange?: (s: Set<string>) => void; extraActions?: (u: Unit) => ReactNode;
+}) {
+  const { user } = useApp();
+  const [action, setAction] = useState<{ unit: Unit; mode: 'status' | 'move' } | null>(null);
+  const canAct = user?.role !== 'MEKANIK';
+  const cols = useMemo(() => unitColumns({
+    showSPK,
+    actions: canAct ? (u) => (
+      <>
+        <button className="rounded bg-emerald-50 px-2 py-1 text-xs font-semibold text-emerald-700 hover:bg-emerald-100" onClick={() => setAction({ unit: u, mode: 'status' })}>Status</button>
+        <button className="rounded bg-sky-50 px-2 py-1 text-xs font-semibold text-sky-700 hover:bg-sky-100" onClick={() => setAction({ unit: u, mode: 'move' })}>Pindah</button>
+        {extraActions?.(u)}
+      </>
+    ) : undefined,
+  }), [showSPK, canAct, extraActions]);
+  return (
+    <>
+      <DataTable rows={units} columns={cols} rowKey={(u) => u.id} searchPlaceholder="Cari nopol, no mesin, tipe, mekaar…"
+        toolbar={toolbar} selectable={selectable} selected={selected} onSelectedChange={onSelectedChange}
+        onExport={(rows, f) => exportUnits(rows, `${exportName}-${todayYMD()}`, f)} />
+      {action?.mode === 'status' && <UnitStatusModal unit={action.unit} onClose={() => setAction(null)} />}
+      {action?.mode === 'move' && <MoveUnitModal unit={action.unit} onClose={() => setAction(null)} />}
+    </>
+  );
+}
+
+/** Modal admin: Proses Servis / Lapor Kendala (dengan Tanggal Kunjungan) / Reset. */
+export function UnitStatusModal({ unit, onClose, initialStatus }: { unit: Unit; onClose: () => void; initialStatus?: UnitStatus }) {
+  const { run } = useApp();
+  const [status, setStatus] = useState<UnitStatus>(initialStatus || (unit.status === 'BELUM SERVIS' ? 'SUDAH SERVIS' : unit.status));
+  const [tglSvc, setTglSvc] = useState(unit.tglSvc || todayYMD());
+  const [tglKunjungan, setTglKunjungan] = useState(unit.tanggalKunjungan || todayYMD());
+  const [alasan, setAlasan] = useState(unit.alasanKendala || '');
+  const [ket, setKet] = useState(unit.keterangan || '');
+  const [checklist, setChecklist] = useState<string[]>(unit.checklist || []);
+  const [busy, setBusy] = useState(false);
+
+  const submit = async () => {
+    setBusy(true);
+    const ok = await run(() => api(`/units/${unit.id}/status`, {
+      body: { status, tglSvc, tanggalKunjungan: tglKunjungan, alasanKendala: alasan, keterangan: ket, checklist },
+    }), 'Status unit diperbarui');
+    setBusy(false);
+    if (ok) onClose();
+  };
+
+  return (
+    <Modal open onClose={onClose} title={<>Update Status · {unit.stnkNoPolisi}</>}
+      footer={<><button className="btn-secondary" onClick={onClose}>Batal</button>
+        <button className="btn-primary" disabled={busy || (status === 'TIDAK DAPAT DISERVIS' && !alasan)} onClick={submit}>{busy ? 'Menyimpan…' : 'Simpan'}</button></>}>
+      <div className="mb-3 rounded-lg bg-slate-50 p-3 text-xs text-slate-600">
+        {unit.namaType} · {unit.nomorSPK} · {unit.unitMekaar || '-'} · Status sekarang: <StatusBadge status={unit.status} />
+      </div>
+      <div className="mb-4 grid grid-cols-3 gap-2">
+        {(['SUDAH SERVIS', 'TIDAK DAPAT DISERVIS', 'BELUM SERVIS'] as UnitStatus[]).map((s) => (
+          <button key={s} onClick={() => setStatus(s)}
+            className={cls('rounded-lg border-2 px-2 py-2 text-xs font-bold', status === s
+              ? s === 'SUDAH SERVIS' ? 'border-emerald-500 bg-emerald-50 text-emerald-700' : s === 'BELUM SERVIS' ? 'border-slate-500 bg-slate-50' : 'border-rose-500 bg-rose-50 text-rose-700'
+              : 'border-slate-200 text-slate-500')}>
+            {s === 'TIDAK DAPAT DISERVIS' ? 'GAGAL SERVIS / KENDALA' : s === 'BELUM SERVIS' ? 'RESET (BELUM)' : s}
+          </button>
+        ))}
+      </div>
+      {status === 'SUDAH SERVIS' && (
+        <div className="space-y-3">
+          <Field label="Tanggal Servis"><input type="date" className="input" value={tglSvc} onChange={(e) => setTglSvc(e.target.value)} /></Field>
+          <div>
+            <span className="label">Checklist Pekerjaan</span>
+            <div className="grid grid-cols-2 gap-1">
+              {SERVICE_CHECKLIST.map((c) => (
+                <label key={c} className="flex items-center gap-2 text-sm">
+                  <input type="checkbox" checked={checklist.includes(c)} onChange={() => setChecklist((l) => l.includes(c) ? l.filter((x) => x !== c) : [...l, c])} />{c}
+                </label>
+              ))}
+            </div>
+          </div>
+        </div>
+      )}
+      {status === 'TIDAK DAPAT DISERVIS' && (
+        <div className="space-y-3">
+          <Field label="Alasan Kendala *">
+            <select className="input" value={alasan} onChange={(e) => setAlasan(e.target.value)}>
+              <option value="">— Pilih alasan —</option>
+              {KENDALA_OPTIONS.map((k) => <option key={k}>{k}</option>)}
+            </select>
+          </Field>
+          <Field label="Tanggal Kunjungan" hint="Tgl Servis otomatis dikosongkan untuk status Gagal Servis.">
+            <input type="date" className="input" value={tglKunjungan} onChange={(e) => setTglKunjungan(e.target.value)} />
+          </Field>
+        </div>
+      )}
+      {status === 'BELUM SERVIS' && <p className="text-sm text-amber-700">Unit akan dikembalikan ke status BELUM SERVIS dan tanggal servis/kunjungan dikosongkan.</p>}
+      <Field label="Keterangan" className="mt-3"><textarea className="input" rows={2} value={ket} onChange={(e) => setKet(e.target.value)} /></Field>
+    </Modal>
+  );
+}
+
+export function MoveUnitModal({ unit, units, onClose }: { unit?: Unit; units?: Unit[]; onClose: () => void }) {
+  const { data, run } = useApp();
+  const [target, setTarget] = useState('');
+  const [q, setQ] = useState('');
+  const [reason, setReason] = useState('');
+  const [notes, setNotes] = useState('');
+  const options = data.unitMekaar.filter((m) => m.isActive && m.id !== unit?.unitMekaarId && m.unitMekaarName.toLowerCase().includes(q.toLowerCase())).slice(0, 100);
+  const submit = async () => {
+    const ok = units
+      ? await run(() => api('/units/bulk-move', { body: { ids: units.map((u) => u.id), unitMekaarId: target, reason, notes } }), `${units.length} unit dipindahkan`)
+      : await run(() => api(`/units/${unit!.id}/move`, { body: { unitMekaarId: target, reason, notes } }), 'Unit dipindahkan');
+    if (ok) onClose();
+  };
+  return (
+    <Modal open onClose={onClose} title={units ? `Pindah ${units.length} Unit ke Kantor Mekaar` : `Pindah Unit ${unit?.stnkNoPolisi}`}
+      footer={<><button className="btn-secondary" onClick={onClose}>Batal</button>
+        <button className="btn-primary" disabled={!target || !reason} onClick={submit}>Pindahkan</button></>}>
+      {unit && <p className="mb-3 text-sm text-slate-600">Kantor Mekaar saat ini: <b>{unit.unitMekaar || '-'}</b></p>}
+      <Field label="Cari Unit Mekaar tujuan"><input className="input" value={q} onChange={(e) => setQ(e.target.value)} placeholder="Ketik nama unit Mekaar…" /></Field>
+      <div className="mt-2 max-h-48 overflow-y-auto rounded-lg border border-slate-200">
+        {options.map((m) => (
+          <button key={m.id} onClick={() => setTarget(m.id)} className={cls('block w-full px-3 py-2 text-left text-sm hover:bg-slate-50', target === m.id && 'bg-brand-50 font-semibold text-brand-700')}>
+            {m.unitMekaarName} <span className="text-xs text-slate-400">{m.cabangPNM}</span>
+          </button>
+        ))}
+        {!options.length && <p className="p-3 text-sm text-slate-400">Tidak ditemukan.</p>}
+      </div>
+      <Field label="Alasan *" className="mt-3">
+        <select className="input" value={reason} onChange={(e) => setReason(e.target.value)}>
+          <option value="">— Pilih alasan —</option>
+          {MOVE_UNIT_REASONS.map((r) => <option key={r}>{r}</option>)}
+        </select>
+      </Field>
+      <Field label="Catatan" className="mt-3"><textarea className="input" rows={2} value={notes} onChange={(e) => setNotes(e.target.value)} /></Field>
+    </Modal>
+  );
+}
+
+/** Tambah / Edit data kendaraan (khusus HO). */
+export function UnitFormModal({ unit, defaultSpkId, onClose }: { unit?: Unit; defaultSpkId?: string; onClose: () => void }) {
+  const { data, run, user } = useApp();
+  const [f, setF] = useState<any>(() => unit ? { ...unit } : { spkId: defaultSpkId || '', isOutsideSpk: false, isAdditional: false });
+  const set = (k: string, v: any) => setF((x: any) => ({ ...x, [k]: v }));
+  useEffect(() => {
+    if (!unit && f.unitMekaarId) {
+      const m = data.unitMekaar.find((x) => x.id === f.unitMekaarId);
+      if (m) setF((x: any) => ({ ...x, cabangPNM: x.cabangPNM || m.cabangPNM, picMekaar: x.picMekaar || m.picMekaar, contactPerson: x.contactPerson || m.contactPerson, area: x.area || m.area, region: x.region || m.region }));
+    }
+  }, [f.unitMekaarId]); // eslint-disable-line
+  if (!isHORole(user)) return null;
+  const submit = async () => {
+    const ok = unit
+      ? await run(() => api(`/units/${unit.id}`, { method: 'PUT', body: f }), 'Data unit disimpan')
+      : await run(() => api('/units', { body: f }), 'Unit ditambahkan');
+    if (ok) onClose();
+  };
+  const inp = (k: string, label: string, type = 'text') => (
+    <Field label={label}><input type={type} className="input" value={f[k] ?? ''} onChange={(e) => set(k, e.target.value)} /></Field>
+  );
+  return (
+    <Modal open onClose={onClose} size="lg" title={unit ? `Edit Unit ${unit.stnkNoPolisi}` : 'Tambah Unit Kendaraan'}
+      footer={<><button className="btn-secondary" onClick={onClose}>Batal</button><button className="btn-primary" onClick={submit}>Simpan</button></>}>
+      <div className="grid gap-3 sm:grid-cols-3">
+        {!unit && (
+          <Field label="SPK *" className="sm:col-span-3">
+            <select className="input" value={f.spkId} onChange={(e) => set('spkId', e.target.value)}>
+              <option value="">— Pilih SPK —</option>
+              {data.spks.map((s) => <option key={s.id} value={s.id}>{s.nomorSPK}</option>)}
+            </select>
+          </Field>
+        )}
+        {inp('stnkNoPolisi', 'No. Polisi *')}{inp('noMesin', 'No. Mesin')}{inp('noRangka', 'No. Rangka')}
+        {inp('namaType', 'Tipe')}{inp('tahunPembuatan', 'Tahun')}{inp('tglLastService', 'Last Service', 'date')}
+        <Field label="Bengkel Cabang">
+          <select className="input" value={f.branchId || ''} onChange={(e) => set('branchId', e.target.value || null)}>
+            <option value="">— Belum dialokasi —</option>
+            {data.branches.map((b) => <option key={b.id} value={b.id}>{b.branchName}</option>)}
+          </select>
+        </Field>
+        {inp('picBengkel', 'PIC Bengkel')}{inp('noTelp', 'No. Telp PIC')}
+        {!unit && (
+          <Field label="Unit Mekaar">
+            <select className="input" value={f.unitMekaarId || ''} onChange={(e) => set('unitMekaarId', e.target.value)}>
+              <option value="">— Pilih —</option>
+              {data.unitMekaar.map((m) => <option key={m.id} value={m.id}>{m.unitMekaarName}</option>)}
+            </select>
+          </Field>
+        )}
+        <Field label="Cabang PNM">
+          <input className="input" list="pnm-list" value={f.cabangPNM ?? ''} onChange={(e) => set('cabangPNM', e.target.value)} />
+          <datalist id="pnm-list">{data.cabangPnm.map((c) => <option key={c.id} value={c.cabangPNM} />)}</datalist>
+        </Field>
+        {inp('picMekaar', 'PIC Mekaar')}{inp('contactPerson', 'Kontak PIC Mekaar')}{inp('region', 'Region')}{inp('area', 'Area')}
+        <Field label="Alamat" className="sm:col-span-3"><input className="input" value={f.alamat ?? ''} onChange={(e) => set('alamat', e.target.value)} /></Field>
+        <Field label="Keterangan" className="sm:col-span-3"><textarea className="input" rows={2} value={f.keterangan ?? ''} onChange={(e) => set('keterangan', e.target.value)} /></Field>
+        <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={!!f.isOutsideSpk} onChange={(e) => set('isOutsideSpk', e.target.checked)} />Unit Luar SPK</label>
+        <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={!!f.isAdditional} onChange={(e) => set('isAdditional', e.target.checked)} />Motor Tambahan</label>
+      </div>
+    </Modal>
+  );
+}

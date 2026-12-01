@@ -1,0 +1,45 @@
+{
+  "name": "mbm-service",
+  "private": true,
+  "version": "1.0.0",
+  "type": "module",
+  "description": "MBM Service Bintang Motor - Sistem manajemen & monitoring SPK servis armada Mekaar (React + Express + MySQL)",
+  "scripts": {
+    "dev": "tsx watch --ignore ./src server/index.ts",
+    "build": "vite build && esbuild server/index.ts --bundle --define:process.env.NODE_ENV=\\\"production\\\" --platform=node --format=cjs --packages=external --outfile=dist/server.cjs && esbuild server/migrate.ts --bundle --platform=node --format=cjs --packages=external --outfile=dist/migrate.cjs",
+    "start": "node dist/server.cjs",
+    "migrate": "tsx server/migrate.ts",
+    "migrate:prod": "node dist/migrate.cjs",
+    "lint": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@google/genai": "^1.30.0",
+    "bcryptjs": "^3.0.2",
+    "compression": "^1.8.1",
+    "dotenv": "^17.2.3",
+    "express": "^5.1.0",
+    "helmet": "^8.1.0",
+    "jsonwebtoken": "^9.0.2",
+    "mysql2": "^3.15.3"
+  },
+  "devDependencies": {
+    "@tailwindcss/vite": "^4.1.14",
+    "@types/compression": "^1.8.1",
+    "@types/express": "^5.0.3",
+    "@types/jsonwebtoken": "^9.0.10",
+    "@types/node": "^22.18.0",
+    "@types/react": "^19.1.0",
+    "@types/react-dom": "^19.1.0",
+    "@vitejs/plugin-react": "^4.7.0",
+    "esbuild": "^0.25.10",
+    "lucide-react": "^0.544.0",
+    "react": "^19.0.1",
+    "react-dom": "^19.0.1",
+    "recharts": "^3.1.2",
+    "tailwindcss": "^4.1.14",
+    "tsx": "^4.20.6",
+    "typescript": "~5.8.2",
+    "vite": "^6.2.3",
+    "xlsx": "^0.18.5"
+  }
+}
