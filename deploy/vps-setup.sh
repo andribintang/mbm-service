@@ -104,6 +104,10 @@ EOF
 else
   echo ".env sudah ada, dipakai ulang."
 fi
+SOCK=/var/run/mysqld/mysqld.sock
+if [ -S "$SOCK" ] && ! grep -q '^DB_SOCKET=' .env; then
+  echo "DB_SOCKET=${SOCK}" >> .env   # koneksi via socket: hindari error caching_sha2_password tanpa TLS
+fi
 set -a; . ./.env; set +a
 mysql <<SQL
 CREATE DATABASE IF NOT EXISTS \`${DB_NAME}\` CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
