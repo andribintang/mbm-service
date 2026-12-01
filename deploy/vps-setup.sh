@@ -114,7 +114,7 @@ FLUSH PRIVILEGES;
 SQL
 
 log "6/9 Install dependensi & build"
-npm ci --no-audit --no-fund
+npm ci --include=dev --no-audit --no-fund
 npm run build
 npm run migrate:prod
 

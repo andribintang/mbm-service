@@ -4,7 +4,7 @@
 set -euo pipefail
 cd /var/www/mbm-service
 git pull --ff-only
-npm ci
+npm ci --include=dev
 npm run build
 npm run migrate:prod
 pm2 reload deploy/ecosystem.config.cjs --update-env
