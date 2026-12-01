@@ -21,6 +21,10 @@ ssh root@103.163.139.254
 
 ---
 
+## Cara cepat (otomatis)
+
+Salin arsip kode ke VPS lalu jalankan `bash deploy/vps-setup.sh /root/mbm-service.tar.gz`. Skrip melakukan langkah 1-9 di bawah secara otomatis (idempotent), membuat `.env` dengan rahasia acak, dan menyimpan login Super Admin awal di `/root/mbm-admin-credentials.txt`.
+
 ## 1. Cek yang sudah terpasang
 
 ```bash
