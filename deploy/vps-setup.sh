@@ -73,7 +73,7 @@ cd "$APP_DIR"
 
 log "5/9 Database & .env"
 if [ ! -f .env ]; then
-  DB_PASS=$(rand 18)
+  DB_PASS="Mbm-$(rand 16)-Z9"   # memenuhi validate_password (huruf besar, kecil, angka, simbol)
   ADMIN_PASS=$(rand 6)
   cat > .env <<EOF
 PORT=${PORT}
