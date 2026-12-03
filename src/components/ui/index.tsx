@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState, type ReactNode } from 'react';
+import { createPortal } from 'react-dom';
 import { Check, ChevronLeft, ChevronRight, Copy, Download, Search, X, ArrowUpDown } from 'lucide-react';
 import { cls } from '../../lib/utils';
 import type { SPKStatus, UnitStatus } from '../../types';
@@ -14,7 +15,8 @@ export function Modal({
   }, [open, onClose]);
   if (!open) return null;
   const w = { sm: 'max-w-md', md: 'max-w-xl', lg: 'max-w-3xl', xl: 'max-w-6xl', full: 'max-w-[96vw]' }[size];
-  return (
+  // Dirender ke <body> agar selalu di tengah layar, tidak terpengaruh kontainer halaman
+  return createPortal(
     <div className="fixed inset-0 z-50 flex items-end justify-center bg-slate-950/50 p-0 backdrop-blur-[2px] sm:items-center sm:p-4" onMouseDown={onClose}>
       <div className={cls('animate-in flex max-h-[95vh] w-full flex-col rounded-t-3xl bg-white shadow-2xl ring-1 ring-slate-900/5 sm:rounded-3xl', w)} onMouseDown={(e) => e.stopPropagation()}>
         <div className="flex items-center justify-between gap-3 border-b border-slate-100 px-5 py-4">
@@ -24,7 +26,8 @@ export function Modal({
         <div className="flex-1 overflow-y-auto px-5 py-4">{children}</div>
         {footer && <div className="flex flex-wrap justify-end gap-2 rounded-b-3xl border-t border-slate-100 bg-slate-50/60 px-5 py-3">{footer}</div>}
       </div>
-    </div>
+    </div>,
+    document.body,
   );
 }
 

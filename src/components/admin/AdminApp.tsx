@@ -135,7 +135,7 @@ export default function AdminApp({ onOpenPublic }: { onOpenPublic: () => void })
           </div>
         </header>
         <main className="flex-1 overflow-y-auto p-4 lg:p-6">
-          <div key={active} className="animate-in mx-auto max-w-[1600px]">
+          <div key={active} className="animate-page mx-auto max-w-[1600px]">
             <Suspense fallback={<div className="flex justify-center py-24"><Loader2 className="animate-spin text-slate-300" size={28} /></div>}>
               {active === 'dashboard' && <AdminDashboard />}
               {active === 'monitoring' && <AdminMonitoring />}
