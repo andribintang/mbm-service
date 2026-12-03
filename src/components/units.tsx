@@ -1,20 +1,20 @@
 import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import { useApp, isHORole } from '../lib/store';
 import { api } from '../lib/api';
-import { formatLocalDateID, getUnitPerformedServiceDate, todayYMD, exportUnits, cls } from '../lib/utils';
-import { Wrench, Pencil, MoveRight } from 'lucide-react';
+import { formatLocalDateID, formatDateTime, getUnitPerformedServiceDate, todayYMD, exportUnits, cls } from '../lib/utils';
+import { Wrench, Pencil, MoveRight, CheckCircle2, XCircle, RotateCcw, History } from 'lucide-react';
 import { KENDALA_OPTIONS, MOVE_UNIT_REASONS, type Unit, type UnitStatus } from '../types';
 import { CopyButton, DataTable, Field, Modal, StatusBadge, type Column } from './ui';
 import { ChecklistPicker, useChecklist } from './checklist';
 
 /** Kolom standar tabel kendaraan: Tgl Servis kosong & Tanggal Kunjungan tampil untuk Gagal Servis. */
 export function unitColumns(opts: { actions?: (u: Unit) => ReactNode; showSPK?: boolean; showBranch?: boolean } = {}): Column<Unit>[] {
-  // Tabel ringkas: No. Mesin digabung di bawah No. Polisi; No. Rangka & Tahun disembunyikan
+  // Tabel ringkas: No. Mesin digabung di bawah No. Polisi; Tipe, No. Rangka & Tahun disembunyikan
   // (tetap bisa dicari dan tetap ada di ekspor Excel).
   const cols: Column<Unit>[] = [
     {
       key: 'stnkNoPolisi', header: 'No. Polisi / Mesin',
-      value: (u) => `${u.stnkNoPolisi} ${u.noMesin} ${u.noRangka} ${u.tahunPembuatan || ''}`,
+      value: (u) => `${u.stnkNoPolisi} ${u.noMesin} ${u.noRangka} ${u.namaType || ''} ${u.tahunPembuatan || ''}`,
       render: (u) => (
         <div className="leading-tight">
           <span className="inline-flex items-center gap-1 font-bold text-slate-900">{u.stnkNoPolisi}<CopyButton text={u.stnkNoPolisi} /></span>
@@ -24,12 +24,8 @@ export function unitColumns(opts: { actions?: (u: Unit) => ReactNode; showSPK?: 
         </div>
       ),
     },
-    {
-      key: 'namaType', header: 'Tipe',
-      render: (u) => <span className="block max-w-[140px] truncate text-xs 2xl:max-w-[220px]" title={`${u.namaType || ''}${u.tahunPembuatan ? ' · ' + u.tahunPembuatan : ''}`}>{u.namaType || '-'}</span>,
-    },
   ];
-  if (opts.showSPK !== false) cols.push({ key: 'nomorSPK', header: 'No. SPK', render: (u) => <span className="block max-w-[150px] truncate text-xs 2xl:max-w-[260px]" title={u.nomorSPK}>{u.nomorSPK}</span> });
+  if (opts.showSPK !== false) cols.push({ key: 'nomorSPK', header: 'No. SPK', render: (u) => <span className="block max-w-[120px] truncate text-xs 2xl:max-w-[260px]" title={u.nomorSPK}>{u.nomorSPK}</span> });
   if (opts.showBranch !== false) cols.push({ key: 'branchName', header: 'Bengkel', render: (u) => <span className="block max-w-[120px] truncate text-xs" title={u.branchName || ''}>{u.branchName || <span className="text-amber-600">Belum dialokasi</span>}</span> });
   cols.push(
     {
@@ -71,7 +67,8 @@ export function UnitTable({ units, exportName = 'data-kendaraan', showSPK, toolb
   selectable?: boolean; selected?: Set<string>; onSelectedChange?: (s: Set<string>) => void; extraActions?: (u: Unit) => ReactNode;
 }) {
   const { user } = useApp();
-  const [action, setAction] = useState<{ unit: Unit; mode: 'status' | 'move' } | null>(null);
+  const [action, setAction] = useState<{ unit: Unit; mode: 'status' | 'move'; status?: UnitStatus } | null>(null);
+  const [detailId, setDetailId] = useState<string | null>(null);
   const canAct = user?.role !== 'MEKANIK';
   const cols = useMemo(() => unitColumns({
     showSPK,
@@ -91,10 +88,115 @@ export function UnitTable({ units, exportName = 'data-kendaraan', showSPK, toolb
     <>
       <DataTable rows={units} columns={cols} rowKey={(u) => u.id} searchPlaceholder="Cari nopol, no mesin, tipe, mekaar…"
         toolbar={toolbar} selectable={selectable} selected={selected} onSelectedChange={onSelectedChange}
+        onRowClick={(u) => setDetailId(u.id)}
         onExport={(rows, f) => exportUnits(rows, `${exportName}-${todayYMD()}`, f)} />
-      {action?.mode === 'status' && <UnitStatusModal unit={action.unit} onClose={() => setAction(null)} />}
+      {detailId && !action && <UnitDetailModal unitId={detailId} onClose={() => setDetailId(null)} extraActions={extraActions}
+        onAction={(unit, mode, status) => setAction({ unit, mode, status })} />}
+      {action?.mode === 'status' && <UnitStatusModal unit={action.unit} initialStatus={action.status} onClose={() => setAction(null)} />}
       {action?.mode === 'move' && <MoveUnitModal unit={action.unit} onClose={() => setAction(null)} />}
     </>
+  );
+}
+
+const LOG_LABEL: Record<string, string> = { SERVICE_COMPLETED: 'Servis selesai', SERVICE_FAILED: 'Gagal servis / kendala', MOVE_UNIT: 'Pindah unit', UPDATE_SERVICE: 'Update data servis' };
+
+/** Detail kendaraan saat baris tabel diklik; admin bisa langsung mengubah status dari sini. */
+export function UnitDetailModal({ unitId, onClose, onAction, extraActions }: {
+  unitId: string; onClose: () => void;
+  onAction: (u: Unit, mode: 'status' | 'move', status?: UnitStatus) => void; extraActions?: (u: Unit) => ReactNode;
+}) {
+  const { data, user } = useApp();
+  const unit = data.units.find((x) => x.id === unitId);
+  const logs = useMemo(() => data.serviceLogs.filter((l) => l.unitId === unitId)
+    .sort((a, b) => String(b.timestamp).localeCompare(String(a.timestamp))).slice(0, 8), [data.serviceLogs, unitId]);
+  if (!unit) return null;
+  const canAct = user?.role !== 'MEKANIK';
+  const row = (label: string, v: ReactNode) => (
+    <><dt className="text-slate-500">{label}</dt><dd className="min-w-0 break-words font-medium text-slate-800">{v || <span className="text-slate-300">-</span>}</dd></>
+  );
+  const date = unit.status === 'SUDAH SERVIS' ? formatLocalDateID(getUnitPerformedServiceDate(unit))
+    : unit.status === 'TIDAK DAPAT DISERVIS' ? `${formatLocalDateID(unit.tanggalKunjungan)} (kunjungan)` : '';
+  const quick: { s: UnitStatus; label: string; icon: ReactNode; cls: string }[] = [
+    { s: 'SUDAH SERVIS', label: 'Sudah Servis', icon: <CheckCircle2 size={15} />, cls: 'btn-success' },
+    { s: 'TIDAK DAPAT DISERVIS', label: 'Gagal / Kendala', icon: <XCircle size={15} />, cls: 'btn-secondary text-rose-600' },
+    { s: 'BELUM SERVIS', label: 'Reset ke Belum', icon: <RotateCcw size={15} />, cls: 'btn-secondary' },
+  ];
+  return (
+    <Modal open size="lg" onClose={onClose} title={<span className="inline-flex items-center gap-2">{unit.stnkNoPolisi}<CopyButton text={unit.stnkNoPolisi} /></span>}
+      footer={canAct ? (
+        <div className="flex w-full flex-wrap items-center gap-2">
+          <span className="mr-auto text-xs font-semibold text-slate-500">Ubah status:</span>
+          {quick.filter((q) => q.s !== unit.status || q.s === 'SUDAH SERVIS').map((q) => (
+            <button key={q.s} className={cls(q.cls, 'h-9')} onClick={() => onAction(unit, 'status', q.s)}>{q.icon}{unit.status === q.s ? 'Edit Data Servis' : q.label}</button>
+          ))}
+        </div>
+      ) : undefined}>
+      <div className="mb-4 flex flex-wrap items-center gap-2 rounded-xl bg-slate-50 p-3">
+        <StatusBadge status={unit.status} />
+        {date && <span className="text-sm text-slate-600">{date}</span>}
+        {unit.isAdditional && <span className="chip bg-amber-100 text-amber-700">Unit tambahan</span>}
+        {canAct && (
+          <div className="ml-auto flex items-center gap-1">
+            <button className="btn-secondary h-8 px-2.5 text-xs" onClick={() => onAction(unit, 'move')}><MoveRight size={14} />Pindah Mekaar</button>
+            {extraActions?.(unit)}
+          </div>
+        )}
+      </div>
+      <div className="grid gap-4 md:grid-cols-2">
+        <section>
+          <h4 className="mb-2 text-xs font-bold uppercase tracking-wide text-slate-400">Kendaraan</h4>
+          <dl className="grid grid-cols-[110px_1fr] gap-x-3 gap-y-1.5 text-sm">
+            {row('No. Mesin', unit.noMesin && <span className="inline-flex items-center gap-1 font-mono text-xs">{unit.noMesin}<CopyButton text={unit.noMesin} className="p-0.5" /></span>)}
+            {row('No. Rangka', unit.noRangka && <span className="inline-flex items-center gap-1 font-mono text-xs">{unit.noRangka}<CopyButton text={unit.noRangka} className="p-0.5" /></span>)}
+            {row('Tipe', unit.namaType)}
+            {row('Tahun', unit.tahunPembuatan)}
+            {row('Servis terakhir', unit.tglLastService && formatLocalDateID(unit.tglLastService))}
+          </dl>
+        </section>
+        <section>
+          <h4 className="mb-2 text-xs font-bold uppercase tracking-wide text-slate-400">Penugasan</h4>
+          <dl className="grid grid-cols-[110px_1fr] gap-x-3 gap-y-1.5 text-sm">
+            {row('No. SPK', unit.nomorSPK)}
+            {row('Bengkel', unit.branchName || <span className="text-amber-600">Belum dialokasi</span>)}
+            {row('Unit Mekaar', unit.unitMekaar)}
+            {row('Cabang PNM', unit.cabangPNM)}
+            {row('Area / Region', [unit.area, unit.region].filter(Boolean).join(' · '))}
+            {row('PIC / Kontak', [unit.picMekaar, unit.contactPerson].filter(Boolean).join(' · '))}
+            {row('Alamat', unit.alamat)}
+          </dl>
+        </section>
+      </div>
+      <section className="mt-4 border-t border-slate-100 pt-4">
+        <h4 className="mb-2 text-xs font-bold uppercase tracking-wide text-slate-400">Hasil Servis</h4>
+        <dl className="grid grid-cols-[110px_1fr] gap-x-3 gap-y-1.5 text-sm">
+          {unit.status === 'TIDAK DAPAT DISERVIS' && row('Kendala', <span className="text-rose-600">{unit.alasanKendala}</span>)}
+          {row('Dikerjakan', unit.status === 'SUDAH SERVIS' ? unit.serviceCompletedBy : '')}
+          {row('Keterangan', unit.keterangan)}
+          {row('Diupdate', unit.updatedByName && `${unit.updatedByName} · ${formatDateTime(unit.updatedAt)}`)}
+        </dl>
+        {!!unit.checklist?.length && (
+          <div className="mt-2 flex flex-wrap gap-1.5">
+            {unit.checklist.map((c) => <span key={c} className="chip bg-emerald-50 text-emerald-700"><CheckCircle2 size={12} />{c}</span>)}
+          </div>
+        )}
+      </section>
+      {!!logs.length && (
+        <section className="mt-4 border-t border-slate-100 pt-4">
+          <h4 className="mb-2 flex items-center gap-1.5 text-xs font-bold uppercase tracking-wide text-slate-400"><History size={13} />Riwayat</h4>
+          <ol className="space-y-2">
+            {logs.map((l) => (
+              <li key={l.id} className="flex gap-3 text-sm">
+                <span className="mt-1.5 h-2 w-2 shrink-0 rounded-full bg-brand-500" />
+                <div className="min-w-0">
+                  <div className="font-semibold text-slate-800">{LOG_LABEL[l.action] || l.action}{l.statusAfter && l.statusBefore !== l.statusAfter ? <span className="font-normal text-slate-500"> · {l.statusBefore || '-'} → {l.statusAfter}</span> : null}</div>
+                  <div className="text-xs text-slate-500">{[l.updatedByName, formatDateTime(l.timestamp)].filter(Boolean).join(' · ')}{l.keterangan ? ` — ${l.keterangan}` : ''}</div>
+                </div>
+              </li>
+            ))}
+          </ol>
+        </section>
+      )}
+    </Modal>
   );
 }
 
