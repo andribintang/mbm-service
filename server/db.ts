@@ -1,6 +1,6 @@
 import mysql from 'mysql2/promise';
 import crypto from 'node:crypto';
-import 'dotenv/config';
+import './env';
 
 export const pool = mysql.createPool({
   // Socket Unix (disarankan di VPS): tanpa TCP, aman untuk auth caching_sha2_password MySQL 8

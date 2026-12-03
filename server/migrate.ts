@@ -2,7 +2,7 @@
  * Membuat tabel (idempotent) dan akun Super Admin awal.
  * Jalankan: `npm run migrate` (dev) atau `npm run migrate:prod` (setelah build).
  */
-import 'dotenv/config';
+import './env';
 import mysql from 'mysql2/promise';
 import bcrypt from 'bcryptjs';
 import crypto from 'node:crypto';
