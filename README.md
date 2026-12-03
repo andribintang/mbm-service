@@ -30,6 +30,16 @@ Sistem digitalisasi, eksekusi lapangan, dan monitoring real-time SPK servis arma
 - **Aturan tanggal**: `SUDAH SERVIS` → `tglSvc` terisi; `TIDAK DAPAT DISERVIS` → `tglSvc` **selalu dikosongkan**, `tanggalKunjungan` terisi. Tanggal disimpan sebagai `YYYY-MM-DD` (bebas geser timezone).
 - **CopyButton** di semua kolom No. Polisi & No. Mesin.
 
+### Upgrade v1.1
+
+- **Import SPK 1 layar**: header, kolom, nomor SPK & cabang dikenali otomatis (memakai template tersimpan / mapping terakhir). File berisi beberapa SPK langsung diimpor sekaligus; baris tanpa no. SPK cukup diisi satu nomor. Tersedia template Excel.
+- **Update status oleh Admin**: tombol *Proses Servis* langsung di baris Data Kendaraan (tanggal, nama mekanik, checklist), tab status Belum/Sudah/Gagal, dan *Update Massal* (tempel daftar nopol dari WhatsApp/Excel atau unggah Excel bebas format, minimal kolom NOPOL) dengan pratinjau pencocokan sebelum diproses.
+- **Daftarkan Motor Baru (mekanik)**: bila plat tidak ditemukan, mekanik mengisi nopol, nosin, kantor Mekaar, alasan (+ foto motor & berita acara opsional). Unit langsung masuk SPK aktif cabang dan bisa diservis; Admin memverifikasi di menu *Verifikasi Motor Baru* (tolak = unit dihapus dari SPK). Tabel `unit_requests`.
+- **Checklist Servis**: master item dapat diubah Admin HO (tambah, urutkan, wajib/opsional, nonaktifkan). Mekanik wajib mencentang item WAJIB sebelum menyimpan servis. Tabel `master_checklist` (isi awal 8 item hanya bila tabel kosong).
+- **Dashboard**: progres keseluruhan, servis hari ini vs kemarin, rata-rata 7 hari & estimasi selesai, panel *Perlu perhatian* (SPK hampir habis masa berlaku, motor baru & akun menunggu, unit belum dialokasi), mekanik teraktif, kendala terbanyak.
+- **Tampilan & performa**: desain baru (font Plus Jakarta Sans, sidebar berkelompok, kartu & modal baru). Halaman dimuat per kebutuhan (code-splitting) dan library Excel hanya dimuat saat dipakai — unduhan awal turun dari ~224 KB menjadi ~81 KB (gzip).
+- Migrasi cukup `npm run migrate:prod` (sudah dijalankan oleh `deploy/update.sh`); hanya menambah tabel baru, tidak mengubah tabel lama.
+
 ## Pengembangan lokal
 
 ```bash

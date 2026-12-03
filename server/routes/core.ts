@@ -4,6 +4,7 @@ import { query, one, insert, update, mapRow, mapRows, uuid, now, bumpVersion, ge
 import { authenticate, signToken, isHO, requireRoles, type AuthedRequest } from '../auth';
 import { logActivity, notify } from '../services';
 import type { User } from '../../src/types';
+import { loadExtras } from './extras';
 
 const r = Router();
 
@@ -154,6 +155,7 @@ r.get('/data', authenticate, async (req: AuthedRequest, res) => {
     : await query('SELECT * FROM service_logs WHERE branchId = ? ORDER BY timestamp DESC LIMIT 3000', [bid]);
   const settings = await one('SELECT * FROM company_settings WHERE id = ?', ['general']);
   const importMappings = ho ? await query('SELECT * FROM import_mappings ORDER BY name') : [];
+  const extras = await loadExtras(u);
 
   res.json({
     spks: mapRows(spks),
@@ -166,6 +168,7 @@ r.get('/data', authenticate, async (req: AuthedRequest, res) => {
     serviceLogs: mapRows(serviceLogs),
     settings: mapRow(settings),
     importMappings: mapRows(importMappings),
+    ...extras,
     version: await getVersion(),
   });
 });

@@ -1,19 +1,21 @@
 import { useMemo, useRef, useState } from 'react';
 import {
   Home, FileText, ScanLine, History, User as UserIcon, ChevronLeft, Camera, ImageUp, Search, CheckCircle2, XCircle, Phone,
-  MessageCircle, MoveRight, Wrench, AlertTriangle, LogOut, Loader2, ChevronRight,
+  MessageCircle, MoveRight, Wrench, AlertTriangle, LogOut, Loader2, ChevronRight, BadgePlus, X, Clock3,
 } from 'lucide-react';
 import { useApp } from '../../lib/store';
 import { api } from '../../lib/api';
 import { cls, compressImage, formatDateTime, formatLocalDateID, isoToLocalYMD, pct, plateKey, todayYMD, waLink, getUnitPerformedServiceDate } from '../../lib/utils';
-import { KENDALA_OPTIONS, SERVICE_CHECKLIST, type Unit } from '../../types';
+import { ADD_UNIT_REASONS, KENDALA_OPTIONS, type Unit } from '../../types';
+import { ChecklistPicker, missingRequired, useChecklist } from '../checklist';
 import { CopyButton, Field, ProgressBar, StatusBadge } from '../ui';
 import { MoveUnitModal } from '../units';
-import { ProfileModal } from '../admin/AdminApp';
+import { ProfileModal } from '../ProfileModal';
 
 type Screen =
   | { name: 'home' } | { name: 'spks' } | { name: 'motors'; spkId: string } | { name: 'scan' } | { name: 'detail'; unitId: string }
-  | { name: 'servis'; unitId: string } | { name: 'kendala'; unitId: string } | { name: 'success'; unitId: string } | { name: 'history' } | { name: 'profile' };
+  | { name: 'servis'; unitId: string } | { name: 'kendala'; unitId: string } | { name: 'success'; unitId: string } | { name: 'history' } | { name: 'profile' }
+  | { name: 'register'; plate?: string };
 
 export default function MechanicApp() {
   const [stack, setStack] = useState<Screen[]>([{ name: 'home' }]);
@@ -30,6 +32,7 @@ export default function MechanicApp() {
         {cur.name === 'spks' && <MechanicSPKList go={push} />}
         {cur.name === 'motors' && <MechanicMotorList spkId={cur.spkId} go={push} back={back} />}
         {cur.name === 'scan' && <MechanicScanPlate go={push} />}
+        {cur.name === 'register' && <MechanicRegisterUnit plate={cur.plate} back={back} done={(unitId) => replace({ name: 'detail', unitId })} />}
         {cur.name === 'detail' && <MechanicMotorDetail unitId={cur.unitId} go={push} back={back} />}
         {cur.name === 'servis' && <MechanicConfirmServis unitId={cur.unitId} back={back} done={() => replace({ name: 'success', unitId: cur.unitId })} />}
         {cur.name === 'kendala' && <MechanicKendalaReason unitId={cur.unitId} back={back} done={() => replace({ name: 'success', unitId: cur.unitId })} />}
@@ -44,7 +47,7 @@ export default function MechanicApp() {
 
 function Header({ title, back, sub }: { title: string; back?: () => void; sub?: string }) {
   return (
-    <div className="sticky top-0 z-10 flex items-center gap-2 bg-brand-700 px-4 py-3 text-white shadow">
+    <div className="sticky top-0 z-10 flex items-center gap-2 bg-gradient-to-r from-brand-700 to-brand-800 px-4 py-3 text-white shadow-md shadow-brand-900/20">
       {back && <button onClick={back} className="-ml-1 rounded p-1 hover:bg-white/10"><ChevronLeft size={22} /></button>}
       <div className="min-w-0"><div className="truncate font-bold">{title}</div>{sub && <div className="truncate text-xs text-brand-100">{sub}</div>}</div>
     </div>
@@ -60,10 +63,10 @@ function MechanicBottomNav({ active, onTab }: { active: string; onTab: (s: Scree
     { s: { name: 'profile' }, label: 'Profil', icon: UserIcon },
   ];
   return (
-    <nav className="fixed inset-x-0 bottom-0 z-20 mx-auto flex max-w-lg border-t border-slate-200 bg-white pb-[env(safe-area-inset-bottom)]">
+    <nav className="fixed inset-x-0 bottom-0 z-20 mx-auto flex max-w-lg border-t border-slate-200/70 bg-white/90 pb-[env(safe-area-inset-bottom)] backdrop-blur-md">
       {items.map((it) => (
         <button key={it.label} onClick={() => onTab(it.s)} className={cls('flex flex-1 flex-col items-center gap-0.5 py-2 text-[11px] font-semibold', active === it.s.name ? 'text-brand-700' : 'text-slate-500')}>
-          {it.s.name === 'scan' ? <span className="-mt-6 rounded-full bg-brand-700 p-3 text-white shadow-lg"><it.icon size={22} /></span> : <it.icon size={20} />}
+          {it.s.name === 'scan' ? <span className="-mt-6 rounded-2xl bg-gradient-to-br from-brand-500 to-brand-800 p-3 text-white shadow-lg shadow-brand-900/30 ring-4 ring-white"><it.icon size={22} /></span> : <it.icon size={20} />}
           {it.label}
         </button>
       ))}
@@ -88,12 +91,13 @@ function MechanicHome({ go, tab }: { go: (s: Screen) => void; tab: (s: Screen) =
   const mineToday = data.serviceLogs.filter((l) => l.updatedBy === user!.uid && isoToLocalYMD(l.timestamp) === today && (l.action === 'SERVICE_COMPLETED' || l.action === 'SERVICE_FAILED'));
   return (
     <div>
-      <div className="bg-gradient-to-br from-brand-700 to-brand-800 px-5 pb-16 pt-6 text-white">
+      <div className="relative overflow-hidden bg-gradient-to-br from-brand-600 via-brand-700 to-ink-900 px-5 pb-16 pt-6 text-white">
+        <div className="pointer-events-none absolute -right-10 -top-10 h-40 w-40 rounded-full bg-white/10 blur-2xl" />
         <div className="text-sm text-brand-100">Halo,</div>
         <div className="text-xl font-extrabold">{user!.displayName}</div>
         <div className="text-sm text-brand-100">{user!.branchName || 'Cabang belum diatur'} · {formatLocalDateID(today)}</div>
       </div>
-      <div className="-mt-12 space-y-4 px-4">
+      <div className="relative z-10 -mt-12 space-y-4 px-4">
         <div className="card p-4">
           <div className="mb-2 flex justify-between text-sm"><b>Target Cabang (SPK aktif)</b><span>{pct(sudah + gagal, units.length)}%</span></div>
           <ProgressBar value={pct(sudah + gagal, units.length)} />
@@ -103,10 +107,17 @@ function MechanicHome({ go, tab }: { go: (s: Screen) => void; tab: (s: Screen) =
             <div><div className="text-xl font-extrabold text-rose-600">{gagal}</div><div className="text-[11px] text-slate-500">Gagal</div></div>
           </div>
         </div>
-        <button onClick={() => tab({ name: 'scan' })} className="flex w-full items-center gap-4 rounded-2xl bg-slate-900 p-4 text-left text-white shadow">
-          <div className="rounded-xl bg-brand-700 p-3"><ScanLine size={26} /></div>
-          <div><div className="font-bold">Scan Plat Nomor</div><div className="text-xs text-slate-300">Foto plat, sistem mencari unit otomatis</div></div>
+        <button onClick={() => tab({ name: 'scan' })} className="flex w-full items-center gap-4 rounded-2xl bg-ink-900 p-4 text-left text-white shadow-lg shadow-slate-900/20 active:scale-[0.99]">
+          <div className="rounded-xl bg-gradient-to-br from-brand-500 to-brand-700 p-3"><ScanLine size={26} /></div>
+          <div className="flex-1"><div className="font-bold">Scan Plat Nomor</div><div className="text-xs text-slate-400">Foto plat, sistem mencari unit otomatis</div></div>
+          <ChevronRight className="text-slate-500" />
         </button>
+        <button onClick={() => go({ name: 'register' })} className="card flex w-full items-center gap-4 p-4 text-left active:scale-[0.99]">
+          <div className="rounded-xl bg-sky-50 p-3 text-sky-600"><BadgePlus size={24} /></div>
+          <div className="flex-1"><div className="font-bold">Daftarkan Motor Baru</div><div className="text-xs text-slate-500">Plat tidak ada di SPK? Daftarkan di sini</div></div>
+          <ChevronRight className="text-slate-300" />
+        </button>
+        <MyRequests go={go} />
         <div className="grid grid-cols-2 gap-3">
           <button onClick={() => tab({ name: 'spks' })} className="card p-4 text-left"><FileText className="mb-2 text-brand-700" /><b>Daftar SPK</b><div className="text-xs text-slate-500">{data.spks.length} SPK</div></button>
           <button onClick={() => tab({ name: 'history' })} className="card p-4 text-left"><History className="mb-2 text-brand-700" /><b>Riwayat Hari Ini</b><div className="text-xs text-slate-500">{mineToday.length} eksekusi Anda</div></button>
@@ -240,7 +251,12 @@ function MechanicScanPlate({ go }: { go: (s: Screen) => void }) {
         </Field>
         {key.length >= 3 && <div className="text-xs font-semibold text-slate-500">{results.length} unit cocok di cabang Anda</div>}
         <div className="space-y-2">{results.map((u) => <UnitCard key={u.id} u={u} onClick={() => go({ name: 'detail', unitId: u.id })} />)}</div>
-        {key.length >= 3 && !results.length && <p className="text-center text-sm text-slate-500">Unit tidak ditemukan di SPK cabang Anda. Hubungi Admin jika unit seharusnya ada.</p>}
+        {key.length >= 3 && !results.length && (
+          <div className="card p-4 text-center">
+            <p className="text-sm text-slate-600">Plat <b>{plate}</b> tidak ditemukan di SPK cabang Anda.</p>
+            <button className="btn-primary mt-3 w-full py-3" onClick={() => go({ name: 'register', plate })}><BadgePlus size={18} />Daftarkan sebagai Motor Baru</button>
+          </div>
+        )}
       </div>
     </div>
   );
@@ -293,8 +309,10 @@ function MechanicMotorDetail({ unitId, go, back }: { unitId: string; go: (s: Scr
 
 function MechanicConfirmServis({ unitId, back, done }: { unitId: string; back: () => void; done: () => void }) {
   const { data, run } = useApp();
+  const items = useChecklist();
   const u = data.units.find((x) => x.id === unitId)!;
   const [checklist, setChecklist] = useState<string[]>(u?.checklist || []);
+  const missing = missingRequired(items, checklist);
   const [tgl, setTgl] = useState(todayYMD());
   const [ket, setKet] = useState('');
   const [busy, setBusy] = useState(false);
@@ -310,19 +328,13 @@ function MechanicConfirmServis({ unitId, back, done }: { unitId: string; back: (
       <Header title="Konfirmasi Servis" back={back} sub={u.stnkNoPolisi} />
       <div className="space-y-3 p-4">
         <div className="card p-4">
-          <b className="text-sm">Checklist Pengerjaan</b>
-          <div className="mt-2 space-y-1">
-            {SERVICE_CHECKLIST.map((c) => (
-              <label key={c} className={cls('flex items-center gap-3 rounded-lg p-2 text-sm', checklist.includes(c) && 'bg-emerald-50')}>
-                <input type="checkbox" className="h-5 w-5" checked={checklist.includes(c)} onChange={() => setChecklist((l) => l.includes(c) ? l.filter((x) => x !== c) : [...l, c])} />{c}
-              </label>
-            ))}
-          </div>
-          <button className="mt-2 text-xs font-semibold text-brand-700" onClick={() => setChecklist(SERVICE_CHECKLIST)}>Centang semua</button>
+          <b className="mb-2 block text-sm">Checklist Pengerjaan</b>
+          <ChecklistPicker large items={items} value={checklist} onChange={setChecklist} />
         </div>
         <Field label="Tanggal Servis"><input type="date" className="input" value={tgl} max={todayYMD()} onChange={(e) => setTgl(e.target.value)} /></Field>
         <Field label="Catatan Mekanik"><textarea className="input" rows={3} value={ket} onChange={(e) => setKet(e.target.value)} placeholder="Opsional" /></Field>
-        <button className="btn-success w-full py-3" disabled={busy} onClick={submit}>{busy ? 'Menyimpan…' : 'Simpan — SUDAH SERVIS'}</button>
+        {missing.length > 0 && <p className="rounded-xl bg-amber-50 p-3 text-xs text-amber-800">Centang dulu item wajib: <b>{missing.join(', ')}</b></p>}
+        <button className="btn-success h-12 w-full" disabled={busy || missing.length > 0} onClick={submit}>{busy ? 'Menyimpan…' : 'Simpan — SUDAH SERVIS'}</button>
       </div>
     </div>
   );
@@ -438,6 +450,136 @@ function MechanicProfile() {
         <button className="btn-danger w-full py-3" onClick={logout}><LogOut size={16} />Keluar</button>
       </div>
       {edit && <ProfileModal onClose={() => setEdit(false)} />}
+    </div>
+  );
+}
+
+/** Pengajuan motor baru milik mekanik ini (status verifikasi admin). */
+function MyRequests({ go }: { go: (s: Screen) => void }) {
+  const { data, user } = useApp();
+  const mine = data.unitRequests.filter((r) => r.requestedBy === user!.uid).slice(0, 5);
+  if (!mine.length) return null;
+  const style = { PENDING: 'bg-amber-100 text-amber-700', APPROVED: 'bg-emerald-100 text-emerald-700', REJECTED: 'bg-rose-100 text-rose-700' };
+  const label = { PENDING: 'Menunggu', APPROVED: 'Disetujui', REJECTED: 'Ditolak' };
+  return (
+    <div className="card p-4">
+      <b className="text-sm">Motor baru yang Anda daftarkan</b>
+      <div className="mt-2 divide-y divide-slate-100">
+        {mine.map((r) => (
+          <button key={r.id} disabled={r.requestStatus === 'REJECTED'} onClick={() => r.unitId && go({ name: 'detail', unitId: r.unitId })} className="flex w-full items-center gap-3 py-2 text-left">
+            <Clock3 size={16} className="shrink-0 text-slate-400" />
+            <div className="min-w-0 flex-1"><b>{r.stnkNoPolisi}</b><div className="truncate text-xs text-slate-500">{r.unitMekaar} · {r.requestStatus === 'REJECTED' ? r.reviewNotes : r.reason}</div></div>
+            <span className={cls('chip', style[r.requestStatus])}>{label[r.requestStatus]}</span>
+          </button>
+        ))}
+      </div>
+    </div>
+  );
+}
+
+/** Foto opsional (kamera / galeri), dikompres di HP agar hemat kuota. */
+function PhotoField({ label, value, onChange }: { label: string; value: string; onChange: (v: string) => void }) {
+  const ref = useRef<HTMLInputElement>(null);
+  const [busy, setBusy] = useState(false);
+  return (
+    <div>
+      <span className="label">{label} <span className="font-normal text-slate-400">(opsional)</span></span>
+      {value ? (
+        <div className="relative overflow-hidden rounded-xl border border-slate-200">
+          <img src={value} className="max-h-48 w-full bg-slate-100 object-contain" />
+          <button type="button" onClick={() => onChange('')} className="absolute right-2 top-2 rounded-full bg-black/60 p-1 text-white"><X size={16} /></button>
+        </div>
+      ) : (
+        <button type="button" disabled={busy} onClick={() => ref.current?.click()}
+          className="flex h-24 w-full flex-col items-center justify-center gap-1 rounded-xl border-2 border-dashed border-slate-300 bg-white text-sm text-slate-500 active:bg-slate-50">
+          {busy ? <Loader2 className="animate-spin" /> : <Camera size={22} />}Ambil / pilih foto
+        </button>
+      )}
+      <input ref={ref} type="file" accept="image/*" capture="environment" className="hidden" onChange={async (e) => {
+        const f = e.target.files?.[0]; e.target.value = '';
+        if (!f) return;
+        setBusy(true);
+        try { onChange(await compressImage(f, 1280, 0.72)); } finally { setBusy(false); }
+      }} />
+    </div>
+  );
+}
+
+function MechanicRegisterUnit({ plate, back, done }: { plate?: string; back: () => void; done: (unitId: string) => void }) {
+  const { data, user, refresh, toast } = useApp();
+  const [f, setF] = useState({ stnkNoPolisi: plate || '', noMesin: '', unitMekaarId: '', reason: '', notes: '', photoMotor: '', photoBeritaAcara: '' });
+  const [q, setQ] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState('');
+  const set = (k: keyof typeof f, v: string) => setF((x) => ({ ...x, [k]: v }));
+
+  // Kantor Mekaar yang sering muncul di cabang mekanik ditampilkan lebih dulu
+  const mekaarList = useMemo(() => {
+    const freq = new Map<string, number>();
+    data.units.forEach((u) => u.unitMekaarId && freq.set(u.unitMekaarId, (freq.get(u.unitMekaarId) || 0) + 1));
+    const term = q.toLowerCase().trim();
+    return data.unitMekaar.filter((m) => m.isActive && (!term || `${m.unitMekaarName} ${m.cabangPNM || ''}`.toLowerCase().includes(term)))
+      .sort((a, b) => (freq.get(b.id) || 0) - (freq.get(a.id) || 0) || a.unitMekaarName.localeCompare(b.unitMekaarName)).slice(0, 40);
+  }, [data.unitMekaar, data.units, q]);
+  const chosen = data.unitMekaar.find((m) => m.id === f.unitMekaarId);
+  const valid = plateKey(f.stnkNoPolisi).length >= 3 && f.noMesin.trim() && f.unitMekaarId && f.reason;
+
+  const submit = async () => {
+    setBusy(true); setErr('');
+    try {
+      const r = await api<{ unitId: string; nomorSPK: string }>('/unit-requests', { body: f });
+      await refresh();
+      toast(`Motor ${f.stnkNoPolisi.toUpperCase()} terdaftar di SPK ${r.nomorSPK}. Silakan lanjut proses servis.`);
+      done(r.unitId);
+    } catch (e: any) { setErr(e.message); } finally { setBusy(false); }
+  };
+
+  return (
+    <div>
+      <Header title="Daftarkan Motor Baru" back={back} sub={`Masuk ke SPK aktif ${user!.branchName || 'cabang Anda'}`} />
+      <div className="space-y-4 p-4">
+        <div className="rounded-xl bg-sky-50 p-3 text-xs text-sky-800">Gunakan bila plat nomor tidak ada di daftar SPK. Motor langsung bisa diservis, lalu diverifikasi Admin.</div>
+        <div className="card space-y-3 p-4">
+          <Field label="No. Polisi *"><input className="input h-12 text-center text-xl font-extrabold uppercase tracking-widest" value={f.stnkNoPolisi} onChange={(e) => set('stnkNoPolisi', e.target.value.toUpperCase())} placeholder="B 1234 ABC" /></Field>
+          <Field label="No. Mesin (Nosin) *"><input className="input font-mono uppercase" value={f.noMesin} onChange={(e) => set('noMesin', e.target.value.toUpperCase())} placeholder="JM31E1234567" /></Field>
+        </div>
+        <div className="card p-4">
+          <span className="label">Kantor Unit Mekaar *</span>
+          {chosen ? (
+            <div className="flex items-center justify-between rounded-xl border border-emerald-300 bg-emerald-50 p-3">
+              <div><b>{chosen.unitMekaarName}</b><div className="text-xs text-slate-500">{chosen.cabangPNM || '-'}</div></div>
+              <button className="text-xs font-bold text-brand-700" onClick={() => set('unitMekaarId', '')}>Ganti</button>
+            </div>
+          ) : (
+            <>
+              <div className="relative"><Search size={16} className="absolute left-2.5 top-3 text-slate-400" /><input className="input pl-8" value={q} onChange={(e) => setQ(e.target.value)} placeholder="Cari nama kantor Mekaar…" /></div>
+              <div className="mt-2 max-h-56 divide-y divide-slate-100 overflow-y-auto rounded-xl border border-slate-200">
+                {mekaarList.map((m) => (
+                  <button key={m.id} onClick={() => set('unitMekaarId', m.id)} className="block w-full px-3 py-2.5 text-left text-sm active:bg-slate-50">
+                    <b>{m.unitMekaarName}</b> <span className="text-xs text-slate-400">{m.cabangPNM}</span>
+                  </button>
+                ))}
+                {!mekaarList.length && <p className="p-3 text-sm text-slate-400">Tidak ditemukan. Hubungi Admin untuk menambah kantor Mekaar.</p>}
+              </div>
+            </>
+          )}
+        </div>
+        <div className="card divide-y divide-slate-100">
+          <div className="px-4 pt-3"><span className="label">Alasan penambahan unit *</span></div>
+          {ADD_UNIT_REASONS.map((r) => (
+            <label key={r} className={cls('flex items-center gap-3 px-4 py-3 text-sm', f.reason === r && 'bg-brand-50 font-semibold text-brand-800')}>
+              <input type="radio" name="reason" className="h-4 w-4 accent-brand-700" checked={f.reason === r} onChange={() => set('reason', r)} />{r}
+            </label>
+          ))}
+        </div>
+        <Field label="Catatan"><textarea className="input h-20 py-2" value={f.notes} onChange={(e) => set('notes', e.target.value)} placeholder="Opsional, mis. unit pindahan dari kantor X" /></Field>
+        <div className="grid grid-cols-2 gap-3">
+          <PhotoField label="Foto motor" value={f.photoMotor} onChange={(v) => set('photoMotor', v)} />
+          <PhotoField label="Berita acara" value={f.photoBeritaAcara} onChange={(v) => set('photoBeritaAcara', v)} />
+        </div>
+        {err && <div className="rounded-xl bg-rose-50 p-3 text-sm text-rose-700">{err}</div>}
+        <button className="btn-primary h-12 w-full" disabled={!valid || busy} onClick={submit}>{busy ? <Loader2 className="animate-spin" size={18} /> : <BadgePlus size={18} />}Daftarkan & Lanjut Servis</button>
+      </div>
     </div>
   );
 }

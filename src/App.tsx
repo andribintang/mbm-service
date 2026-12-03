@@ -1,9 +1,18 @@
-import { useEffect, useState } from 'react';
+import { lazy, Suspense, useEffect, useState } from 'react';
 import { useApp } from './lib/store';
 import LoginScreen from './components/LoginScreen';
-import PublicDashboard from './components/PublicDashboard';
-import AdminApp from './components/admin/AdminApp';
-import MechanicApp from './components/mechanic/MechanicApp';
+
+// Dipisah per peran: mekanik tidak perlu mengunduh kode halaman admin, dan sebaliknya
+const PublicDashboard = lazy(() => import('./components/PublicDashboard'));
+const AdminApp = lazy(() => import('./components/admin/AdminApp'));
+const MechanicApp = lazy(() => import('./components/mechanic/MechanicApp'));
+
+const Splash = () => (
+  <div className="flex h-full flex-col items-center justify-center gap-3 text-slate-400">
+    <div className="flex h-12 w-12 animate-pulse items-center justify-center rounded-2xl bg-gradient-to-br from-brand-500 to-brand-800 text-xs font-black text-white">MBM</div>
+    <span className="text-sm">Memuat…</span>
+  </div>
+);
 
 const isPublicRoute = () => {
   const p = new URLSearchParams(window.location.search);
@@ -25,9 +34,12 @@ export default function App() {
     setPublicMode(isPublicRoute());
   };
 
-  if (publicMode) return <PublicDashboard onExit={() => go('/')} />;
-  if (!authReady) return <div className="flex h-full items-center justify-center text-slate-400">Memuat…</div>;
+  if (publicMode) return <Suspense fallback={<Splash />}><PublicDashboard onExit={() => go('/')} /></Suspense>;
+  if (!authReady) return <Splash />;
   if (!user) return <LoginScreen onOpenPublic={() => go('/dashboard/public')} />;
-  if (user.role === 'MEKANIK') return <MechanicApp />;
-  return <AdminApp onOpenPublic={() => go('/dashboard/public')} />;
+  return (
+    <Suspense fallback={<Splash />}>
+      {user.role === 'MEKANIK' ? <MechanicApp /> : <AdminApp onOpenPublic={() => go('/dashboard/public')} />}
+    </Suspense>
+  );
 }

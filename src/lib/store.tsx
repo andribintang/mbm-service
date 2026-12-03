@@ -4,7 +4,7 @@ import type { AppData, User } from '../types';
 
 const EMPTY: AppData = {
   spks: [], units: [], branches: [], cabangPnm: [], unitMekaar: [], users: [], notifications: [], serviceLogs: [],
-  settings: { publicDashboardAutoRefreshInterval: 30 }, importMappings: [], version: -1,
+  settings: { publicDashboardAutoRefreshInterval: 30 }, importMappings: [], checklistItems: [], unitRequests: [], version: -1,
 };
 
 type Toast = { id: number; type: 'success' | 'error' | 'info'; message: string };
@@ -26,7 +26,7 @@ interface Ctx {
 const AppCtx = createContext<Ctx>(null as any);
 export const useApp = () => useContext(AppCtx);
 
-const CACHE_KEY = 'mbm_cache_v1';
+const CACHE_KEY = 'mbm_cache_v2';
 
 export function AppProvider({ children }: { children: ReactNode }) {
   const [user, setUser] = useState<User | null>(null);

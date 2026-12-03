@@ -15,14 +15,14 @@ export function Modal({
   if (!open) return null;
   const w = { sm: 'max-w-md', md: 'max-w-xl', lg: 'max-w-3xl', xl: 'max-w-6xl', full: 'max-w-[96vw]' }[size];
   return (
-    <div className="fixed inset-0 z-50 flex items-end justify-center bg-slate-900/50 p-0 sm:items-center sm:p-4" onMouseDown={onClose}>
-      <div className={cls('flex max-h-[95vh] w-full flex-col rounded-t-2xl bg-white shadow-xl sm:rounded-2xl', w)} onMouseDown={(e) => e.stopPropagation()}>
-        <div className="flex items-center justify-between border-b border-slate-200 px-5 py-3">
-          <h3 className="text-base font-bold text-slate-800">{title}</h3>
-          <button onClick={onClose} className="rounded-lg p-1 text-slate-400 hover:bg-slate-100"><X size={20} /></button>
+    <div className="fixed inset-0 z-50 flex items-end justify-center bg-slate-950/50 p-0 backdrop-blur-[2px] sm:items-center sm:p-4" onMouseDown={onClose}>
+      <div className={cls('animate-in flex max-h-[95vh] w-full flex-col rounded-t-3xl bg-white shadow-2xl ring-1 ring-slate-900/5 sm:rounded-3xl', w)} onMouseDown={(e) => e.stopPropagation()}>
+        <div className="flex items-center justify-between gap-3 border-b border-slate-100 px-5 py-4">
+          <h3 className="min-w-0 text-base font-bold text-slate-900">{title}</h3>
+          <button onClick={onClose} className="rounded-full p-1.5 text-slate-400 transition hover:bg-slate-100 hover:text-slate-700"><X size={18} /></button>
         </div>
         <div className="flex-1 overflow-y-auto px-5 py-4">{children}</div>
-        {footer && <div className="flex flex-wrap justify-end gap-2 border-t border-slate-200 px-5 py-3">{footer}</div>}
+        {footer && <div className="flex flex-wrap justify-end gap-2 rounded-b-3xl border-t border-slate-100 bg-slate-50/60 px-5 py-3">{footer}</div>}
       </div>
     </div>
   );
@@ -58,13 +58,15 @@ export function Field({ label, children, className, hint }: { label: string; chi
 }
 
 const UNIT_STATUS_STYLE: Record<string, string> = {
-  'BELUM SERVIS': 'bg-slate-100 text-slate-700 ring-slate-300',
-  'SUDAH SERVIS': 'bg-emerald-50 text-emerald-700 ring-emerald-300',
-  'TIDAK DAPAT DISERVIS': 'bg-rose-50 text-rose-700 ring-rose-300',
+  'BELUM SERVIS': 'bg-amber-50 text-amber-700 ring-amber-200',
+  'SUDAH SERVIS': 'bg-emerald-50 text-emerald-700 ring-emerald-200',
+  'TIDAK DAPAT DISERVIS': 'bg-rose-50 text-rose-700 ring-rose-200',
 };
+const UNIT_STATUS_DOT: Record<string, string> = { 'BELUM SERVIS': 'bg-amber-500', 'SUDAH SERVIS': 'bg-emerald-500', 'TIDAK DAPAT DISERVIS': 'bg-rose-500' };
 export function StatusBadge({ status }: { status: UnitStatus | string }) {
   return (
-    <span className={cls('inline-flex rounded-full px-2 py-0.5 text-[11px] font-bold ring-1', UNIT_STATUS_STYLE[status] || 'bg-slate-100')}>
+    <span className={cls('inline-flex items-center gap-1.5 whitespace-nowrap rounded-full px-2 py-0.5 text-[11px] font-bold ring-1 ring-inset', UNIT_STATUS_STYLE[status] || 'bg-slate-100')}>
+      <span className={cls('h-1.5 w-1.5 rounded-full', UNIT_STATUS_DOT[status] || 'bg-slate-400')} />
       {status === 'TIDAK DAPAT DISERVIS' ? 'GAGAL SERVIS' : status}
     </span>
   );
@@ -108,17 +110,19 @@ export function CopyButton({ text, className }: { text?: string | null; classNam
 
 export function StatCard({ label, value, sub, icon, color = 'slate', onClick }: { label: string; value: ReactNode; sub?: ReactNode; icon?: ReactNode; color?: 'slate' | 'emerald' | 'rose' | 'sky' | 'amber' | 'violet' | 'brand'; onClick?: () => void }) {
   const c = {
-    slate: 'bg-slate-100 text-slate-600', emerald: 'bg-emerald-100 text-emerald-600', rose: 'bg-rose-100 text-rose-600',
-    sky: 'bg-sky-100 text-sky-600', amber: 'bg-amber-100 text-amber-600', violet: 'bg-violet-100 text-violet-600', brand: 'bg-brand-100 text-brand-700',
+    slate: 'from-slate-500 to-slate-700', emerald: 'from-emerald-400 to-emerald-600', rose: 'from-rose-400 to-rose-600',
+    sky: 'from-sky-400 to-sky-600', amber: 'from-amber-400 to-amber-500', violet: 'from-violet-400 to-violet-600', brand: 'from-brand-500 to-brand-700',
   }[color];
   return (
-    <button type="button" onClick={onClick} disabled={!onClick} className="card flex items-center gap-3 p-4 text-left transition enabled:hover:shadow-md disabled:cursor-default">
-      {icon && <div className={cls('rounded-xl p-2.5', c)}>{icon}</div>}
+    <button type="button" onClick={onClick} disabled={!onClick}
+      className="card group relative flex items-start gap-3 overflow-hidden p-4 text-left transition enabled:hover:-translate-y-0.5 enabled:hover:shadow-[var(--shadow-lift)] disabled:cursor-default">
+      {icon && <div className={cls('shrink-0 rounded-xl bg-gradient-to-br p-2.5 text-white shadow-sm', c)}>{icon}</div>}
       <div className="min-w-0">
-        <div className="text-xs font-semibold uppercase tracking-wide text-slate-500">{label}</div>
-        <div className="text-2xl font-extrabold text-slate-800">{value}</div>
-        {sub && <div className="text-xs text-slate-500">{sub}</div>}
+        <div className="truncate text-[11px] font-bold uppercase tracking-wider text-slate-500">{label}</div>
+        <div className="mt-0.5 text-2xl font-extrabold tracking-tight text-slate-900 tabular-nums">{value}</div>
+        {sub && <div className="truncate text-xs font-medium text-slate-500">{sub}</div>}
       </div>
+      {onClick && <ChevronRight size={16} className="absolute right-3 top-4 text-slate-300 transition group-hover:translate-x-0.5 group-hover:text-slate-500" />}
     </button>
   );
 }
@@ -126,18 +130,18 @@ export function StatCard({ label, value, sub, icon, color = 'slate', onClick }: 
 export function ProgressBar({ value, className }: { value: number; className?: string }) {
   const v = Math.max(0, Math.min(100, value || 0));
   return (
-    <div className={cls('h-2 w-full overflow-hidden rounded-full bg-slate-200', className)}>
-      <div className={cls('h-full rounded-full', v >= 100 ? 'bg-emerald-500' : v >= 50 ? 'bg-sky-500' : 'bg-amber-500')} style={{ width: `${v}%` }} />
+    <div className={cls('h-2 w-full overflow-hidden rounded-full bg-slate-100', className)}>
+      <div className={cls('h-full rounded-full bg-gradient-to-r transition-[width] duration-500', v >= 100 ? 'from-emerald-400 to-emerald-500' : v >= 50 ? 'from-sky-400 to-sky-500' : 'from-amber-400 to-amber-500')} style={{ width: `${v}%` }} />
     </div>
   );
 }
 
 export function Tabs<T extends string>({ tabs, value, onChange }: { tabs: { value: T; label: ReactNode }[]; value: T; onChange: (v: T) => void }) {
   return (
-    <div className="flex flex-wrap gap-1 rounded-xl bg-slate-100 p-1">
+    <div className="inline-flex max-w-full flex-wrap gap-1 rounded-xl bg-slate-200/60 p-1">
       {tabs.map((t) => (
         <button key={t.value} onClick={() => onChange(t.value)}
-          className={cls('rounded-lg px-3 py-1.5 text-sm font-semibold', value === t.value ? 'bg-white text-brand-700 shadow-sm' : 'text-slate-600 hover:text-slate-800')}>
+          className={cls('rounded-lg px-3 py-1.5 text-sm font-semibold transition', value === t.value ? 'bg-white text-slate-900 shadow-sm' : 'text-slate-600 hover:text-slate-900')}>
           {t.label}
         </button>
       ))}
@@ -147,10 +151,10 @@ export function Tabs<T extends string>({ tabs, value, onChange }: { tabs: { valu
 
 export function PageHeader({ title, subtitle, actions }: { title: string; subtitle?: ReactNode; actions?: ReactNode }) {
   return (
-    <div className="mb-4 flex flex-wrap items-end justify-between gap-3">
-      <div>
-        <h1 className="text-xl font-extrabold text-slate-800">{title}</h1>
-        {subtitle && <p className="text-sm text-slate-500">{subtitle}</p>}
+    <div className="mb-5 flex flex-wrap items-end justify-between gap-3">
+      <div className="min-w-0">
+        <h1 className="text-2xl font-extrabold tracking-tight text-slate-900">{title}</h1>
+        {subtitle && <p className="mt-0.5 text-sm text-slate-500">{subtitle}</p>}
       </div>
       {actions && <div className="flex flex-wrap gap-2">{actions}</div>}
     </div>
@@ -258,7 +262,7 @@ export function DataTable<T>({
       )}
       <div className="overflow-x-auto">
         <table className="min-w-full divide-y divide-slate-200">
-          <thead className="bg-slate-50">
+          <thead className="bg-slate-50/80">
             <tr>
               {selectable && (
                 <th className="th w-8"><input type="checkbox" checked={!!allSelected} onChange={toggleAll} /></th>
@@ -279,7 +283,7 @@ export function DataTable<T>({
             {view.map((r, i) => {
               const k = rowKey(r);
               return (
-                <tr key={k} className={cls('hover:bg-slate-50', onRowClick && 'cursor-pointer', selected?.has(k) && 'bg-brand-50/60')} onClick={() => onRowClick?.(r)}>
+                <tr key={k} className={cls('transition-colors hover:bg-slate-50/80', onRowClick && 'cursor-pointer', selected?.has(k) && 'bg-brand-50/60')} onClick={() => onRowClick?.(r)}>
                   {selectable && (
                     <td className="td" onClick={(e) => e.stopPropagation()}>
                       <input type="checkbox" checked={!!selected?.has(k)} onChange={() => {
