@@ -1,4 +1,4 @@
-import 'dotenv/config';
+import './env';
 import express, { type NextFunction, type Request, type Response } from 'express';
 import path from 'node:path';
 import fs from 'node:fs';
