@@ -1,0 +1,225 @@
+import { useMemo, useState } from 'react';
+import * as XLSX from 'xlsx';
+import { ClipboardPaste, Download, FileSpreadsheet, CheckCircle2, AlertTriangle, XCircle, Loader2 } from 'lucide-react';
+import { useApp } from '../../lib/store';
+import { api } from '../../lib/api';
+import { cls, exportRows, formatDateDDMMYYYY, parseDateToYYYYMMDD, plateKey, todayYMD } from '../../lib/utils';
+import { KENDALA_OPTIONS, type Unit, type UnitStatus } from '../../types';
+import { Field, Modal, StatusBadge, Tabs } from '../ui';
+import { useChecklist } from '../checklist';
+
+type Row = { nopol: string; nomorSPK?: string; noMesin?: string; status?: string; tglSvc?: string; tanggalKunjungan?: string; alasanKendala?: string; keterangan?: string; mekanik?: string };
+type Matched = Row & { unit?: Unit; problem?: string; finalStatus?: UnitStatus | null };
+
+const HEADER_MAP: Record<string, keyof Row> = {
+  NOPOL: 'nopol', 'NO POLISI': 'nopol', 'NO. POLISI': 'nopol', 'PLAT': 'nopol', 'PLAT NOMOR': 'nopol', 'STNK NO POLISI': 'nopol',
+  'NO SPK': 'nomorSPK', 'NOMOR SPK': 'nomorSPK', 'NO MESIN': 'noMesin', 'NOSIN': 'noMesin',
+  STATUS: 'status', 'STATUS SERVIS': 'status',
+  'TGL SERVICE EXEC': 'tglSvc', 'TGL SERVIS': 'tglSvc', 'TANGGAL SERVIS': 'tglSvc', 'TGL SVC': 'tglSvc',
+  'TANGGAL KUNJUNGAN': 'tanggalKunjungan', 'TGL KUNJUNGAN': 'tanggalKunjungan',
+  'ALASAN KENDALA': 'alasanKendala', KENDALA: 'alasanKendala', KETERANGAN: 'keterangan', MEKANIK: 'mekanik', 'NAMA MEKANIK': 'mekanik',
+};
+
+const normStatus = (s?: string): UnitStatus | null => {
+  const v = String(s || '').toUpperCase().trim();
+  if (!v) return null;
+  if (v.startsWith('SUDAH') || v === 'SELESAI' || v === 'OK' || v === 'DONE') return 'SUDAH SERVIS';
+  if (v.startsWith('BELUM')) return 'BELUM SERVIS';
+  if (v.includes('TIDAK') || v.includes('GAGAL') || v.includes('KENDALA')) return 'TIDAK DAPAT DISERVIS';
+  return null;
+};
+
+/**
+ * Update status massal: unggah Excel (format bebas, minimal kolom NOPOL) atau tempel daftar nopol.
+ * Pencocokan dilakukan di perangkat dulu sehingga admin melihat hasilnya sebelum diproses.
+ */
+export default function BulkStatusUpdate({ onClose, scopeUnits }: { onClose: () => void; scopeUnits?: Unit[] }) {
+  const { data, run } = useApp();
+  const checklistItems = useChecklist();
+  const [src, setSrc] = useState<'paste' | 'excel'>('paste');
+  const [paste, setPaste] = useState('');
+  const [fileRows, setFileRows] = useState<Row[]>([]);
+  const [fileName, setFileName] = useState('');
+  const [defStatus, setDefStatus] = useState<UnitStatus>('SUDAH SERVIS');
+  const [defDate, setDefDate] = useState(todayYMD());
+  const [defAlasan, setDefAlasan] = useState('');
+  const [defMekanik, setDefMekanik] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [result, setResult] = useState<{ updated: number; notFound: string[]; errors: string[] } | null>(null);
+
+  const activeSpk = useMemo(() => new Set(data.spks.filter((s) => !['CLOSED', 'NON AKTIF'].includes(s.statusSPK)).map((s) => s.id)), [data.spks]);
+  const byPlate = useMemo(() => {
+    const m = new Map<string, Unit[]>();
+    for (const u of scopeUnits || data.units) { const k = plateKey(u.stnkNoPolisi); m.set(k, [...(m.get(k) || []), u]); }
+    return m;
+  }, [data.units, scopeUnits]);
+
+  const rows: Row[] = useMemo(() => {
+    if (src === 'excel') return fileRows;
+    return paste.split(/\r?\n/).map((l) => l.trim()).filter(Boolean).map((l) => {
+      // Baris boleh berisi "B 1234 ABC" saja atau "B 1234 ABC <tab> status" dari Excel/WhatsApp
+      const parts = l.split(/\t|;|,/).map((x) => x.trim());
+      return { nopol: parts[0], status: parts[1] || undefined };
+    });
+  }, [src, paste, fileRows]);
+
+  const matched: Matched[] = useMemo(() => rows.map((r) => {
+    let cands = byPlate.get(plateKey(r.nopol)) || [];
+    if (r.nomorSPK) cands = cands.filter((u) => u.nomorSPK === String(r.nomorSPK).trim());
+    if (r.noMesin) cands = cands.filter((u) => plateKey(u.noMesin) === plateKey(r.noMesin));
+    if (cands.length > 1) { const a = cands.filter((u) => activeSpk.has(u.spkId || '')); if (a.length) cands = a; }
+    if (cands.length > 1) { const b = cands.filter((u) => u.status === 'BELUM SERVIS'); if (b.length === 1) cands = b; }
+    const finalStatus = r.status ? normStatus(r.status) : defStatus;
+    if (!cands.length) return { ...r, problem: 'Tidak ditemukan', finalStatus };
+    if (cands.length > 1) return { ...r, problem: `${cands.length} unit cocok (isi No. SPK)`, finalStatus };
+    if (!finalStatus) return { ...r, unit: cands[0], problem: `Status "${r.status}" tidak dikenal`, finalStatus };
+    return { ...r, unit: cands[0], finalStatus };
+  }), [rows, byPlate, activeSpk, defStatus]);
+
+  const ok = matched.filter((m) => m.unit && !m.problem);
+  const bad = matched.filter((m) => m.problem);
+  const unchanged = ok.filter((m) => m.unit!.status === m.finalStatus).length;
+  const needAlasan = ok.some((m) => m.finalStatus === 'TIDAK DAPAT DISERVIS' && !m.alasanKendala) && !defAlasan;
+
+  const onFile = async (f: File) => {
+    setResult(null);
+    const wb = XLSX.read(await f.arrayBuffer(), { cellDates: true });
+    const aoa = XLSX.utils.sheet_to_json<any[]>(wb.Sheets[wb.SheetNames[0]], { header: 1, defval: '' });
+    // Cari baris header (baris pertama yang memuat kolom nopol)
+    const hIdx = aoa.slice(0, 15).findIndex((r) => r.some((c: any) => HEADER_MAP[String(c).trim().toUpperCase()] === 'nopol'));
+    if (hIdx < 0) { setFileRows([]); setFileName(`${f.name} — kolom NOPOL tidak ditemukan`); return; }
+    const head = aoa[hIdx].map((c: any) => HEADER_MAP[String(c).trim().toUpperCase()]);
+    const out: Row[] = [];
+    for (const r of aoa.slice(hIdx + 1)) {
+      const o: any = {};
+      head.forEach((k: keyof Row | undefined, i: number) => { if (k && String(r[i] ?? '').trim() !== '') o[k] = r[i] instanceof Date ? r[i] : String(r[i]).trim(); });
+      if (!o.nopol) continue;
+      if (o.tglSvc) o.tglSvc = parseDateToYYYYMMDD(o.tglSvc);
+      if (o.tanggalKunjungan) o.tanggalKunjungan = parseDateToYYYYMMDD(o.tanggalKunjungan);
+      out.push(o);
+    }
+    setFileRows(out); setFileName(f.name);
+  };
+
+  /** Template = daftar unit BELUM SERVIS (sesuai filter halaman), tinggal isi kolom STATUS & tanggal. */
+  const template = () => {
+    const list = (scopeUnits || data.units).filter((u) => u.status === 'BELUM SERVIS' && activeSpk.has(u.spkId || ''));
+    const src = list.length ? list : [{ stnkNoPolisi: 'B 1234 ABC', nomorSPK: '', noMesin: '', unitMekaar: '', branchName: '' } as any];
+    exportRows(src.map((u: Unit) => ({
+      NOPOL: u.stnkNoPolisi, 'NO SPK': u.nomorSPK, 'NO MESIN': u.noMesin, 'UNIT MEKAAR': u.unitMekaar || '', BENGKEL: u.branchName || '',
+      STATUS: '', 'TGL SERVIS': '', 'TANGGAL KUNJUNGAN': '', 'ALASAN KENDALA': '', MEKANIK: '', KETERANGAN: '',
+    })), `template-update-status-${todayYMD()}`);
+  };
+
+  const process = async () => {
+    setBusy(true);
+    const allChecklist = checklistItems.map((c) => c.itemName);
+    const items = ok.map((m) => ({
+      id: m.unit!.id,
+      status: m.finalStatus,
+      tglSvc: m.tglSvc || defDate,
+      tanggalKunjungan: m.tanggalKunjungan || defDate,
+      alasanKendala: m.alasanKendala || defAlasan || undefined,
+      keterangan: m.keterangan || undefined,
+      mechanicName: m.mekanik || defMekanik || undefined,
+      checklist: m.finalStatus === 'SUDAH SERVIS' ? allChecklist : undefined,
+    }));
+    const r = await run(() => api<{ updated: number; notFound: string[]; errors: string[] }>('/units/bulk-status', { body: { items } }), 'Update massal selesai');
+    setBusy(false);
+    if (r) setResult(r);
+  };
+
+  const mechanics = data.users.filter((u) => u.role === 'MEKANIK' && u.isActive);
+
+  return (
+    <Modal open onClose={onClose} size="lg" title="Update Status Massal"
+      footer={result ? <button className="btn-primary" onClick={onClose}>Selesai</button> : <>
+        <button className="btn-secondary" onClick={onClose}>Batal</button>
+        <button className="btn-success" disabled={!ok.length || busy || needAlasan} onClick={process}>
+          {busy ? <Loader2 size={16} className="animate-spin" /> : <CheckCircle2 size={16} />}Proses {ok.length} unit
+        </button>
+      </>}>
+      {result ? (
+        <div className="py-4 text-center">
+          <CheckCircle2 size={48} className="mx-auto text-emerald-500" />
+          <h3 className="mt-2 text-lg font-bold">{result.updated} unit berhasil diperbarui</h3>
+          {(result.notFound.length > 0 || result.errors.length > 0) && (
+            <div className="mx-auto mt-3 max-w-lg rounded-xl bg-amber-50 p-3 text-left text-sm text-amber-800">
+              {result.notFound.length > 0 && <div>Tidak ditemukan: {result.notFound.join(', ')}</div>}
+              {result.errors.map((e, i) => <div key={i}>{e}</div>)}
+            </div>
+          )}
+        </div>
+      ) : (
+        <div className="space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <Tabs value={src} onChange={setSrc} tabs={[
+              { value: 'paste', label: <span className="inline-flex items-center gap-1.5"><ClipboardPaste size={14} />Tempel Nopol</span> },
+              { value: 'excel', label: <span className="inline-flex items-center gap-1.5"><FileSpreadsheet size={14} />Upload Excel</span> },
+            ]} />
+            <button className="btn-ghost h-9 text-xs" onClick={template}><Download size={14} />Unduh daftar unit belum servis</button>
+          </div>
+
+          {src === 'paste' ? (
+            <Field label="Daftar No. Polisi (satu per baris)" hint="Bisa langsung copy dari WhatsApp / Excel. Opsional: tambahkan status setelah tab atau koma, mis. “B 1234 ABC, gagal”.">
+              <textarea className="input h-36 py-2 font-mono" value={paste} onChange={(e) => { setPaste(e.target.value); setResult(null); }} placeholder={'B 1234 ABC\nB 5678 DEF\nF 4321 GH'} />
+            </Field>
+          ) : (
+            <label className="flex cursor-pointer flex-col items-center justify-center rounded-2xl border-2 border-dashed border-slate-300 bg-slate-50/50 py-8 text-center transition hover:border-brand-400 hover:bg-brand-50/40">
+              <FileSpreadsheet size={28} className="mb-1 text-slate-400" />
+              <span className="text-sm font-semibold">{fileName || 'Pilih file Excel (.xlsx / .xls / .csv)'}</span>
+              <span className="text-xs text-slate-500">Minimal kolom NOPOL. Opsional: STATUS, NO SPK, NO MESIN, TGL SERVIS, TANGGAL KUNJUNGAN, ALASAN KENDALA, MEKANIK, KETERANGAN. File ekspor aplikasi juga bisa langsung dipakai.</span>
+              <input type="file" accept=".xlsx,.xls,.csv" className="hidden" onChange={(e) => { if (e.target.files?.[0]) onFile(e.target.files[0]); e.target.value = ''; }} />
+            </label>
+          )}
+
+          <div className="grid gap-3 rounded-2xl bg-slate-50 p-3 sm:grid-cols-2 lg:grid-cols-4">
+            <Field label="Status (bila kolom STATUS kosong)">
+              <select className="input" value={defStatus} onChange={(e) => setDefStatus(e.target.value as UnitStatus)}>
+                <option value="SUDAH SERVIS">SUDAH SERVIS</option><option value="TIDAK DAPAT DISERVIS">GAGAL SERVIS</option><option value="BELUM SERVIS">BELUM SERVIS (reset)</option>
+              </select>
+            </Field>
+            <Field label="Tanggal (bila kosong)"><input type="date" className="input" value={defDate} max={todayYMD()} onChange={(e) => setDefDate(e.target.value)} /></Field>
+            <Field label="Mekanik (opsional)">
+              <input className="input" list="bulk-mek" value={defMekanik} onChange={(e) => setDefMekanik(e.target.value)} placeholder="Nama mekanik" />
+              <datalist id="bulk-mek">{mechanics.map((m) => <option key={m.uid} value={m.displayName} />)}</datalist>
+            </Field>
+            <Field label={`Alasan kendala${needAlasan ? ' *' : ''}`}>
+              <select className={cls('input', needAlasan && 'border-rose-400')} value={defAlasan} onChange={(e) => setDefAlasan(e.target.value)}>
+                <option value="">— untuk status gagal —</option>{KENDALA_OPTIONS.map((k) => <option key={k}>{k}</option>)}
+              </select>
+            </Field>
+          </div>
+
+          {rows.length > 0 && (
+            <div>
+              <div className="mb-2 flex flex-wrap gap-2 text-xs font-bold">
+                <span className="chip bg-emerald-100 text-emerald-700"><CheckCircle2 size={12} />{ok.length} siap diproses</span>
+                {unchanged > 0 && <span className="chip bg-slate-100 text-slate-600">{unchanged} status sudah sama</span>}
+                {bad.length > 0 && <span className="chip bg-rose-100 text-rose-700"><AlertTriangle size={12} />{bad.length} bermasalah (dilewati)</span>}
+              </div>
+              <div className="max-h-72 overflow-auto rounded-xl border border-slate-200">
+                <table className="min-w-full text-xs">
+                  <thead className="sticky top-0 bg-slate-50"><tr>{['Nopol', 'SPK', 'Unit Mekaar', 'Status saat ini', 'Menjadi', 'Tanggal', 'Catatan'].map((h) => <th key={h} className="th">{h}</th>)}</tr></thead>
+                  <tbody>
+                    {[...bad, ...ok].slice(0, 500).map((m, i) => (
+                      <tr key={i} className={cls('border-t border-slate-100', m.problem && 'bg-rose-50/50')}>
+                        <td className="td font-bold">{m.unit?.stnkNoPolisi || m.nopol}</td>
+                        <td className="td">{m.unit?.nomorSPK || m.nomorSPK || '-'}</td>
+                        <td className="td">{m.unit?.unitMekaar || '-'}</td>
+                        <td className="td">{m.unit ? <StatusBadge status={m.unit.status} /> : '-'}</td>
+                        <td className="td">{m.finalStatus ? <StatusBadge status={m.finalStatus} /> : '-'}</td>
+                        <td className="td">{m.finalStatus === 'SUDAH SERVIS' ? formatDateDDMMYYYY(m.tglSvc || defDate) : m.finalStatus === 'TIDAK DAPAT DISERVIS' ? formatDateDDMMYYYY(m.tanggalKunjungan || defDate) : ''}</td>
+                        <td className="td">{m.problem ? <span className="inline-flex items-center gap-1 font-semibold text-rose-600"><XCircle size={12} />{m.problem}</span> : m.mekanik || m.keterangan || ''}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          )}
+        </div>
+      )}
+    </Modal>
+  );
+}

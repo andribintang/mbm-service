@@ -246,3 +246,65 @@ CREATE TABLE IF NOT EXISTS sync_state (
 INSERT IGNORE INTO sync_state (id, version) VALUES (1, 0);
 INSERT IGNORE INTO company_settings (id, companyName, shortName, publicDashboardAutoRefreshInterval)
   VALUES ('general', 'PT Bintang Motor', 'MBM Service', 30);
+
+-- ===== v1.1: Master checklist servis (dapat diubah Admin HO) =====
+CREATE TABLE IF NOT EXISTS master_checklist (
+  id VARCHAR(36) PRIMARY KEY,
+  itemName VARCHAR(150) NOT NULL,
+  description VARCHAR(255) NULL,
+  sortOrder INT NOT NULL DEFAULT 0,
+  isRequired TINYINT(1) NOT NULL DEFAULT 0,
+  isActive TINYINT(1) NOT NULL DEFAULT 1,
+  createdAt DATETIME(3) NOT NULL,
+  updatedAt DATETIME(3) NOT NULL,
+  UNIQUE KEY uq_checklist_name (itemName)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- Isi awal hanya bila tabel masih kosong (tidak menimpa perubahan Admin)
+INSERT INTO master_checklist (id, itemName, sortOrder, isRequired, isActive, createdAt, updatedAt)
+SELECT d.id, d.itemName, d.sortOrder, d.isRequired, 1, NOW(3), NOW(3) FROM (
+  SELECT 'chk-default-01' AS id, 'Ganti oli mesin' AS itemName, 1 AS sortOrder, 1 AS isRequired
+  UNION ALL
+  SELECT 'chk-default-02' AS id, 'Cek / ganti busi' AS itemName, 2 AS sortOrder, 0 AS isRequired
+  UNION ALL
+  SELECT 'chk-default-03' AS id, 'Setel & cek rem' AS itemName, 3 AS sortOrder, 1 AS isRequired
+  UNION ALL
+  SELECT 'chk-default-04' AS id, 'Servis CVT / rantai' AS itemName, 4 AS sortOrder, 0 AS isRequired
+  UNION ALL
+  SELECT 'chk-default-05' AS id, 'Bersihkan filter udara' AS itemName, 5 AS sortOrder, 0 AS isRequired
+  UNION ALL
+  SELECT 'chk-default-06' AS id, 'Cek tekanan & kondisi ban' AS itemName, 6 AS sortOrder, 0 AS isRequired
+  UNION ALL
+  SELECT 'chk-default-07' AS id, 'Cek aki & kelistrikan' AS itemName, 7 AS sortOrder, 0 AS isRequired
+  UNION ALL
+  SELECT 'chk-default-08' AS id, 'Cek lampu & klakson' AS itemName, 8 AS sortOrder, 0 AS isRequired
+) d WHERE NOT EXISTS (SELECT 1 FROM master_checklist);
+
+-- ===== v1.1: Pendaftaran motor baru oleh mekanik (plat tidak terdaftar) =====
+CREATE TABLE IF NOT EXISTS unit_requests (
+  id VARCHAR(36) PRIMARY KEY,
+  unitId VARCHAR(36) NULL,
+  spkId VARCHAR(36) NULL,
+  nomorSPK VARCHAR(100) NULL,
+  stnkNoPolisi VARCHAR(20) NOT NULL,
+  noMesin VARCHAR(60) NOT NULL DEFAULT '',
+  unitMekaarId VARCHAR(36) NULL,
+  unitMekaar VARCHAR(150) NULL,
+  cabangPNM VARCHAR(150) NULL,
+  reason VARCHAR(150) NOT NULL,
+  notes TEXT NULL,
+  photoMotor MEDIUMTEXT NULL,
+  photoBeritaAcara MEDIUMTEXT NULL,
+  branchId VARCHAR(36) NULL,
+  branchName VARCHAR(150) NULL,
+  requestStatus VARCHAR(20) NOT NULL DEFAULT 'PENDING',
+  requestedBy VARCHAR(36) NULL,
+  requestedByName VARCHAR(150) NULL,
+  reviewedByName VARCHAR(150) NULL,
+  reviewedAt DATETIME(3) NULL,
+  reviewNotes VARCHAR(255) NULL,
+  createdAt DATETIME(3) NOT NULL,
+  updatedAt DATETIME(3) NOT NULL,
+  KEY idx_ureq_status (requestStatus),
+  KEY idx_ureq_branch (branchId)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;

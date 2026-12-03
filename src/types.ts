@@ -47,6 +47,51 @@ export const SERVICE_CHECKLIST = [
   'Cek lampu & klakson',
 ];
 
+export const ADD_UNIT_REASONS = [
+  'Unit tidak ada di daftar SPK',
+  'Unit pengganti / mutasi dari kantor lain',
+  'Unit baru milik kantor Mekaar',
+  'Data nopol di SPK salah / berubah',
+  'Lainnya',
+];
+
+export interface ChecklistItem {
+  id: string;
+  itemName: string;
+  description?: string | null;
+  sortOrder: number;
+  isRequired: boolean;
+  isActive: boolean;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface UnitRequest {
+  id: string;
+  unitId?: string | null;
+  spkId?: string | null;
+  nomorSPK?: string | null;
+  stnkNoPolisi: string;
+  noMesin: string;
+  unitMekaarId?: string | null;
+  unitMekaar?: string | null;
+  cabangPNM?: string | null;
+  reason: string;
+  notes?: string | null;
+  hasPhotoMotor: boolean;
+  hasPhotoBeritaAcara: boolean;
+  branchId?: string | null;
+  branchName?: string | null;
+  requestStatus: 'PENDING' | 'APPROVED' | 'REJECTED';
+  requestedBy?: string | null;
+  requestedByName?: string | null;
+  reviewedByName?: string | null;
+  reviewedAt?: string | null;
+  reviewNotes?: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
 export interface User {
   uid: string;
   displayName: string;
@@ -279,6 +324,8 @@ export interface AppData {
   serviceLogs: ServiceLog[];
   settings: CompanySettings;
   importMappings: ImportMapping[];
+  checklistItems: ChecklistItem[];
+  unitRequests: UnitRequest[];
   version: number;
 }
 

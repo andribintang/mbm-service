@@ -1,4 +1,3 @@
-import * as XLSX from 'xlsx';
 import type { Unit } from '../types';
 
 export const cls = (...a: (string | false | null | undefined)[]) => a.filter(Boolean).join(' ');
@@ -13,8 +12,10 @@ export function parseDateToYYYYMMDD(v: unknown): string {
   if (v == null || v === '') return '';
   if (v instanceof Date && !isNaN(v.getTime())) return todayYMD(v);
   if (typeof v === 'number') {
-    const p = XLSX.SSF.parse_date_code(v);
-    return p ? `${p.y}-${String(p.m).padStart(2, '0')}-${String(p.d).padStart(2, '0')}` : '';
+    // Serial tanggal Excel (1900 date system) -> YYYY-MM-DD, dihitung di UTC agar tidak bergeser
+    if (!isFinite(v) || v < 1) return '';
+    const d = new Date(Math.round((Math.floor(v) - 25569) * 86400000));
+    return d.toISOString().slice(0, 10);
   }
   const s = String(v).trim();
   let m = s.match(/^(\d{4})-(\d{1,2})-(\d{1,2})/);
@@ -104,7 +105,9 @@ export function formatUnitExportRows(units: Unit[]) {
   });
 }
 
-export function exportRows(rows: Record<string, unknown>[], filename: string, format: 'xlsx' | 'csv' = 'xlsx', header?: string[]) {
+/** Ekspor Excel/CSV. Library xlsx dimuat hanya saat dibutuhkan agar aplikasi ringan. */
+export async function exportRows(rows: Record<string, unknown>[], filename: string, format: 'xlsx' | 'csv' = 'xlsx', header?: string[]) {
+  const XLSX = await import('xlsx');
   const ws = XLSX.utils.json_to_sheet(rows, header ? { header } : undefined);
   if (format === 'csv') {
     const csv = XLSX.utils.sheet_to_csv(ws);
@@ -117,7 +120,7 @@ export function exportRows(rows: Record<string, unknown>[], filename: string, fo
 }
 
 export function exportUnits(units: Unit[], filename: string, format: 'xlsx' | 'csv' = 'xlsx') {
-  exportRows(formatUnitExportRows(units), filename, format, EXPORT_COLUMNS);
+  return exportRows(formatUnitExportRows(units), filename, format, EXPORT_COLUMNS);
 }
 
 export function downloadBlob(blob: Blob, filename: string) {

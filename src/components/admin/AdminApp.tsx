@@ -1,37 +1,45 @@
-import { useEffect, useState } from 'react';
+import { lazy, Suspense, useEffect, useState } from 'react';
 import {
   LayoutDashboard, Radar, FileText, Bike, Upload, Building2, Landmark, Store, Users, History, Settings, MonitorPlay,
-  Bell, LogOut, Menu, X, MessageCircle, DatabaseBackup, RefreshCw,
+  Bell, LogOut, Menu, X, MessageCircle, DatabaseBackup, RefreshCw, ListChecks, BadgePlus, Loader2,
 } from 'lucide-react';
 import { useApp, isHORole } from '../../lib/store';
 import { api } from '../../lib/api';
 import { cls, formatDateTime, waLink, downloadBlob, todayYMD } from '../../lib/utils';
 import { ROLE_LABEL } from '../../types';
-import { Field, Modal } from '../ui';
-import AdminDashboard from './AdminDashboard';
-import AdminMonitoring from './AdminMonitoring';
-import AdminSPK from './AdminSPK';
-import AdminUnitMaster from './AdminUnitMaster';
-import AdminImportWizard from './AdminImportWizard';
-import { AdminMasterCabang, AdminMasterCabangPNM, AdminMasterUnitMekaar } from './AdminMasters';
-import AdminUserManagement from './AdminUserManagement';
-import AdminActivityLog from './AdminActivityLog';
-import CompanySettingsView from './CompanySettingsView';
+import { ProfileModal } from '../ProfileModal';
 
-type Menu = 'dashboard' | 'monitoring' | 'spk' | 'units' | 'import' | 'cabang' | 'pnm' | 'mekaar' | 'users' | 'activity' | 'settings';
+// Halaman dimuat sesuai kebutuhan agar aplikasi tetap ringan
+const AdminDashboard = lazy(() => import('./AdminDashboard'));
+const AdminMonitoring = lazy(() => import('./AdminMonitoring'));
+const AdminSPK = lazy(() => import('./AdminSPK'));
+const AdminUnitMaster = lazy(() => import('./AdminUnitMaster'));
+const AdminImportWizard = lazy(() => import('./AdminImportWizard'));
+const AdminMasterCabang = lazy(() => import('./AdminMasters').then((m) => ({ default: m.AdminMasterCabang })));
+const AdminMasterCabangPNM = lazy(() => import('./AdminMasters').then((m) => ({ default: m.AdminMasterCabangPNM })));
+const AdminMasterUnitMekaar = lazy(() => import('./AdminMasters').then((m) => ({ default: m.AdminMasterUnitMekaar })));
+const AdminUserManagement = lazy(() => import('./AdminUserManagement'));
+const AdminActivityLog = lazy(() => import('./AdminActivityLog'));
+const CompanySettingsView = lazy(() => import('./CompanySettingsView'));
+const AdminChecklist = lazy(() => import('./AdminChecklist'));
+const AdminUnitRequests = lazy(() => import('./AdminUnitRequests'));
 
-const MENUS: { id: Menu; label: string; icon: any; ho?: boolean }[] = [
-  { id: 'dashboard', label: 'Dashboard', icon: LayoutDashboard },
-  { id: 'monitoring', label: 'Control Tower', icon: Radar },
-  { id: 'spk', label: 'Master SPK', icon: FileText },
-  { id: 'units', label: 'Data Kendaraan', icon: Bike },
-  { id: 'import', label: 'Import SPK Excel', icon: Upload, ho: true },
-  { id: 'cabang', label: 'Master Cabang Bengkel', icon: Building2, ho: true },
-  { id: 'pnm', label: 'Master Cabang PNM', icon: Landmark },
-  { id: 'mekaar', label: 'Master Unit Mekaar', icon: Store },
-  { id: 'users', label: 'Manajemen Pengguna', icon: Users, ho: true },
-  { id: 'activity', label: 'Audit Trail', icon: History },
-  { id: 'settings', label: 'Pengaturan', icon: Settings, ho: true },
+type Menu = 'dashboard' | 'monitoring' | 'spk' | 'units' | 'requests' | 'import' | 'checklist' | 'cabang' | 'pnm' | 'mekaar' | 'users' | 'activity' | 'settings';
+
+const MENUS: { id: Menu; label: string; icon: any; ho?: boolean; group: string }[] = [
+  { id: 'dashboard', label: 'Dashboard', icon: LayoutDashboard, group: 'Ringkasan' },
+  { id: 'monitoring', label: 'Control Tower', icon: Radar, group: 'Ringkasan' },
+  { id: 'units', label: 'Data Kendaraan', icon: Bike, group: 'Operasional' },
+  { id: 'spk', label: 'Master SPK', icon: FileText, group: 'Operasional' },
+  { id: 'import', label: 'Import SPK', icon: Upload, ho: true, group: 'Operasional' },
+  { id: 'requests', label: 'Verifikasi Motor Baru', icon: BadgePlus, group: 'Operasional' },
+  { id: 'checklist', label: 'Checklist Servis', icon: ListChecks, group: 'Master Data' },
+  { id: 'cabang', label: 'Cabang Bengkel', icon: Building2, ho: true, group: 'Master Data' },
+  { id: 'pnm', label: 'Cabang PNM', icon: Landmark, group: 'Master Data' },
+  { id: 'mekaar', label: 'Unit Mekaar', icon: Store, group: 'Master Data' },
+  { id: 'users', label: 'Pengguna', icon: Users, ho: true, group: 'Sistem' },
+  { id: 'activity', label: 'Audit Trail', icon: History, group: 'Sistem' },
+  { id: 'settings', label: 'Pengaturan', icon: Settings, ho: true, group: 'Sistem' },
 ];
 
 const readHash = (): Menu => {
@@ -46,6 +54,11 @@ export default function AdminApp({ onOpenPublic }: { onOpenPublic: () => void })
   const [profileOpen, setProfileOpen] = useState(false);
   const ho = isHORole(user);
   const menus = MENUS.filter((m) => !m.ho || ho);
+  const groups = [...new Set(menus.map((m) => m.group))];
+  const badge: Partial<Record<Menu, number>> = {
+    requests: data.unitRequests.filter((r) => r.requestStatus === 'PENDING').length,
+    users: ho ? data.users.filter((u) => u.accountStatus === 'PENDING_APPROVAL').length : 0,
+  };
 
   useEffect(() => {
     const h = () => setMenuState(readHash());
@@ -59,47 +72,59 @@ export default function AdminApp({ onOpenPublic }: { onOpenPublic: () => void })
   return (
     <div className="flex h-full">
       {/* Sidebar */}
-      <aside className={cls('fixed inset-y-0 left-0 z-40 flex w-64 flex-col bg-slate-900 text-slate-300 transition-transform lg:static lg:translate-x-0', sideOpen ? 'translate-x-0' : '-translate-x-full')}>
-        <div className="flex items-center gap-2 border-b border-slate-800 px-4 py-4">
-          {s.logoIconUrl ? <img src={s.logoIconUrl} className="h-9 w-9 rounded-lg object-contain" /> :
-            <div className="flex h-9 w-9 items-center justify-center rounded-lg bg-brand-700 text-xs font-black text-white">MBM</div>}
+      <aside className={cls('fixed inset-y-0 left-0 z-40 flex w-64 flex-col bg-ink-900 text-slate-400 transition-transform lg:static lg:translate-x-0', sideOpen ? 'translate-x-0' : '-translate-x-full')}>
+        <div className="flex items-center gap-3 px-4 pb-4 pt-5">
+          {s.logoIconUrl ? <img src={s.logoIconUrl} className="h-10 w-10 rounded-xl bg-white object-contain p-1" /> :
+            <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-gradient-to-br from-brand-500 to-brand-800 text-xs font-black text-white shadow-lg shadow-brand-900/40">MBM</div>}
           <div className="min-w-0">
-            <div className="truncate font-bold text-white">{s.shortName || 'MBM Service'}</div>
-            <div className="truncate text-[11px] text-slate-400">{s.companyName || 'PT Bintang Motor'}</div>
+            <div className="truncate font-extrabold tracking-tight text-white">{s.shortName || 'MBM Service'}</div>
+            <div className="truncate text-[11px] text-slate-500">{s.companyName || 'PT Bintang Motor'}</div>
           </div>
-          <button className="ml-auto lg:hidden" onClick={() => setSideOpen(false)}><X size={20} /></button>
+          <button className="ml-auto text-slate-400 lg:hidden" onClick={() => setSideOpen(false)}><X size={20} /></button>
         </div>
-        <nav className="flex-1 space-y-0.5 overflow-y-auto p-2">
-          {menus.map((m) => (
-            <button key={m.id} onClick={() => setMenu(m.id)}
-              className={cls('flex w-full items-center gap-3 rounded-lg px-3 py-2 text-sm font-medium', active === m.id ? 'bg-brand-700 text-white' : 'hover:bg-slate-800 hover:text-white')}>
-              <m.icon size={17} />{m.label}
-            </button>
+        <nav className="flex-1 overflow-y-auto px-3 pb-3">
+          {groups.map((g) => (
+            <div key={g} className="mb-3">
+              <div className="px-3 pb-1 pt-2 text-[10px] font-bold uppercase tracking-[0.14em] text-slate-600">{g}</div>
+              {menus.filter((m) => m.group === g).map((m) => (
+                <button key={m.id} onClick={() => setMenu(m.id)}
+                  className={cls('group relative flex w-full items-center gap-3 rounded-xl px-3 py-2 text-sm font-medium transition',
+                    active === m.id ? 'bg-white/[0.07] text-white' : 'hover:bg-white/[0.04] hover:text-slate-200')}>
+                  {active === m.id && <span className="absolute inset-y-2 left-0 w-0.5 rounded-full bg-brand-500" />}
+                  <m.icon size={17} className={active === m.id ? 'text-brand-500' : ''} />
+                  <span className="truncate">{m.label}</span>
+                  {!!badge[m.id] && <span className="ml-auto rounded-full bg-brand-600 px-1.5 py-px text-[10px] font-bold text-white">{badge[m.id]}</span>}
+                </button>
+              ))}
+            </div>
           ))}
-          <button onClick={onOpenPublic} className="mt-2 flex w-full items-center gap-3 rounded-lg border border-slate-700 px-3 py-2 text-sm font-medium hover:bg-slate-800 hover:text-white">
+          <button onClick={onOpenPublic} className="mt-1 flex w-full items-center gap-3 rounded-xl border border-white/10 px-3 py-2 text-sm font-medium hover:bg-white/[0.04] hover:text-white">
             <MonitorPlay size={17} />Public Dashboard
           </button>
           {s.adminHoWhatsapp && (
             <a href={waLink(s.adminHoWhatsapp, 'Halo Admin HO MBM Service, saya butuh bantuan.')} target="_blank" rel="noreferrer"
-              className="flex w-full items-center gap-3 rounded-lg px-3 py-2 text-sm font-medium text-emerald-400 hover:bg-slate-800">
+              className="mt-1 flex w-full items-center gap-3 rounded-xl px-3 py-2 text-sm font-medium text-emerald-400 hover:bg-white/[0.04]">
               <MessageCircle size={17} />Bantuan Admin HO
             </a>
           )}
         </nav>
-        <button onClick={() => setProfileOpen(true)} className="flex items-center gap-3 border-t border-slate-800 p-3 text-left hover:bg-slate-800">
-          <div className="flex h-9 w-9 items-center justify-center rounded-full bg-slate-700 font-bold text-white">{user!.displayName[0]?.toUpperCase()}</div>
+        <button onClick={() => setProfileOpen(true)} className="m-3 flex items-center gap-3 rounded-xl bg-white/[0.04] p-2.5 text-left hover:bg-white/[0.07]">
+          <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-gradient-to-br from-slate-600 to-slate-800 font-bold text-white ring-2 ring-white/10">{user!.displayName[0]?.toUpperCase()}</div>
           <div className="min-w-0">
             <div className="truncate text-sm font-semibold text-white">{user!.displayName}</div>
-            <div className="truncate text-[11px] text-slate-400">{ROLE_LABEL[user!.role]}{user!.branchName ? ` · ${user!.branchName}` : ''}</div>
+            <div className="truncate text-[11px] text-slate-500">{ROLE_LABEL[user!.role]}{user!.branchName ? ` · ${user!.branchName}` : ''}</div>
           </div>
         </button>
       </aside>
-      {sideOpen && <div className="fixed inset-0 z-30 bg-black/40 lg:hidden" onClick={() => setSideOpen(false)} />}
+      {sideOpen && <div className="fixed inset-0 z-30 bg-slate-950/50 backdrop-blur-[2px] lg:hidden" onClick={() => setSideOpen(false)} />}
 
       <div className="flex min-w-0 flex-1 flex-col">
-        <header className="sticky top-0 z-20 flex items-center gap-2 border-b border-slate-200 bg-white px-4 py-2.5">
-          <button className="lg:hidden" onClick={() => setSideOpen(true)}><Menu size={22} /></button>
-          <div className="font-bold text-slate-700">{menus.find((m) => m.id === active)?.label}</div>
+        <header className="sticky top-0 z-20 flex h-14 items-center gap-2 border-b border-slate-200/70 bg-white/80 px-4 backdrop-blur-md lg:px-6">
+          <button className="-ml-1 rounded-lg p-1.5 hover:bg-slate-100 lg:hidden" onClick={() => setSideOpen(true)}><Menu size={22} /></button>
+          <div className="min-w-0">
+            <div className="truncate text-sm font-bold text-slate-900">{menus.find((m) => m.id === active)?.label}</div>
+            <div className="hidden text-[11px] text-slate-400 sm:block">{menus.find((m) => m.id === active)?.group}</div>
+          </div>
           <div className="ml-auto flex items-center gap-1">
             <button title="Muat ulang data" onClick={() => refresh()} className="rounded-lg p-2 text-slate-500 hover:bg-slate-100">
               <RefreshCw size={18} className={loading ? 'animate-spin' : ''} />
@@ -110,17 +135,23 @@ export default function AdminApp({ onOpenPublic }: { onOpenPublic: () => void })
           </div>
         </header>
         <main className="flex-1 overflow-y-auto p-4 lg:p-6">
-          {active === 'dashboard' && <AdminDashboard />}
-          {active === 'monitoring' && <AdminMonitoring />}
-          {active === 'spk' && <AdminSPK />}
-          {active === 'units' && <AdminUnitMaster />}
-          {active === 'import' && <AdminImportWizard onDone={() => setMenu('spk')} />}
-          {active === 'cabang' && <AdminMasterCabang />}
-          {active === 'pnm' && <AdminMasterCabangPNM />}
-          {active === 'mekaar' && <AdminMasterUnitMekaar />}
-          {active === 'users' && <AdminUserManagement />}
-          {active === 'activity' && <AdminActivityLog />}
-          {active === 'settings' && <CompanySettingsView />}
+          <div key={active} className="animate-in mx-auto max-w-[1600px]">
+            <Suspense fallback={<div className="flex justify-center py-24"><Loader2 className="animate-spin text-slate-300" size={28} /></div>}>
+              {active === 'dashboard' && <AdminDashboard />}
+              {active === 'monitoring' && <AdminMonitoring />}
+              {active === 'spk' && <AdminSPK />}
+              {active === 'units' && <AdminUnitMaster />}
+              {active === 'requests' && <AdminUnitRequests />}
+              {active === 'import' && <AdminImportWizard onDone={() => setMenu('spk')} />}
+              {active === 'checklist' && <AdminChecklist />}
+              {active === 'cabang' && <AdminMasterCabang />}
+              {active === 'pnm' && <AdminMasterCabangPNM />}
+              {active === 'mekaar' && <AdminMasterUnitMekaar />}
+              {active === 'users' && <AdminUserManagement />}
+              {active === 'activity' && <AdminActivityLog />}
+              {active === 'settings' && <CompanySettingsView />}
+            </Suspense>
+          </div>
         </main>
       </div>
       {profileOpen && <ProfileModal onClose={() => setProfileOpen(false)} />}
@@ -174,38 +205,5 @@ function NotificationBell({ onNavigate }: { onNavigate: (menu: string) => void }
         </>
       )}
     </div>
-  );
-}
-
-export function ProfileModal({ onClose }: { onClose: () => void }) {
-  const { user, setUser, run, logout } = useApp();
-  const [name, setName] = useState(user!.displayName);
-  const [phone, setPhone] = useState(user!.phone || '');
-  const [oldPw, setOldPw] = useState('');
-  const [newPw, setNewPw] = useState('');
-  const save = async () => {
-    const r = await run(() => api<{ user: any }>('/auth/profile', { method: 'PUT', body: { displayName: name, phone } }), 'Profil disimpan');
-    if (r) setUser(r.user);
-  };
-  const changePw = async () => {
-    const r = await run(() => api('/auth/change-password', { body: { oldPassword: oldPw, newPassword: newPw } }), 'Password diubah');
-    if (r) { setOldPw(''); setNewPw(''); }
-  };
-  return (
-    <Modal open onClose={onClose} title="Profil Saya" size="sm" footer={<button className="btn-danger" onClick={logout}><LogOut size={15} />Keluar</button>}>
-      <div className="mb-4 rounded-lg bg-slate-50 p-3 text-sm">
-        <div><b>{user!.email}</b></div>
-        <div className="text-slate-500">{ROLE_LABEL[user!.role]}{user!.branchName ? ` · ${user!.branchName}` : ''}</div>
-      </div>
-      <div className="space-y-3">
-        <Field label="Nama"><input className="input" value={name} onChange={(e) => setName(e.target.value)} /></Field>
-        <Field label="No. HP"><input className="input" value={phone} onChange={(e) => setPhone(e.target.value)} /></Field>
-        <button className="btn-primary w-full" onClick={save}>Simpan Profil</button>
-        <hr />
-        <Field label="Password lama"><input type="password" className="input" value={oldPw} onChange={(e) => setOldPw(e.target.value)} /></Field>
-        <Field label="Password baru (min. 6)"><input type="password" className="input" value={newPw} onChange={(e) => setNewPw(e.target.value)} /></Field>
-        <button className="btn-secondary w-full" disabled={!oldPw || newPw.length < 6} onClick={changePw}>Ganti Password</button>
-      </div>
-    </Modal>
   );
 }

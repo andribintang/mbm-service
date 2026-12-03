@@ -3,9 +3,11 @@ import { query, one, insert, update, exec, mapRow, uuid, now, bumpVersion, pick,
 import { authenticate, requireRoles, isHO, canAccessBranch, type AuthedRequest } from '../auth';
 import { logActivity, notify, recalcSPK, normalizeDate, formatPlate } from '../services';
 import type { User, UnitStatus } from '../../src/types';
+import extras from './extras';
 
 const r = Router();
 r.use(authenticate);
+r.use(extras);
 
 const HO = requireRoles('SUPER_ADMIN', 'ADMIN_HO');
 const ADMINS = requireRoles('SUPER_ADMIN', 'ADMIN_HO', 'ADMIN_CABANG');
@@ -65,7 +67,7 @@ async function ensureCabangPNM(name: string | null | undefined, by: string, conn
  */
 async function applyStatus(
   unit: any,
-  p: { status: UnitStatus; tglSvc?: string; tanggalKunjungan?: string; alasanKendala?: string; keterangan?: string; checklist?: string[] },
+  p: { status: UnitStatus; tglSvc?: string; tanggalKunjungan?: string; alasanKendala?: string; keterangan?: string; checklist?: string[]; mechanicName?: string },
   user: User,
   conn: Conn,
 ) {
@@ -77,8 +79,9 @@ async function applyStatus(
     data.tanggalKunjungan = '';
     data.alasanKendala = null;
     data.serviceCompletedAt = t;
-    data.serviceCompletedBy = user.displayName;
-    if (p.checklist) data.checklist = p.checklist;
+    // Admin yang menginput manual dapat mencatat nama mekanik yang mengerjakan
+    data.serviceCompletedBy = String(p.mechanicName || '').trim() || user.displayName;
+    if (Array.isArray(p.checklist)) data.checklist = p.checklist.map(String).slice(0, 50);
     action = unit.status === 'SUDAH SERVIS' ? 'UPDATE_SERVICE' : 'SERVICE_COMPLETED';
   } else if (p.status === 'TIDAK DAPAT DISERVIS') {
     if (!p.alasanKendala) throw Object.assign(new Error('Alasan kendala wajib dipilih.'), { status: 400 });
@@ -101,13 +104,15 @@ async function applyStatus(
   }
   if (p.keterangan !== undefined) data.keterangan = p.keterangan;
   await update('units', 'id', unit.id, data, conn);
+  const manualBy = p.status === 'SUDAH SERVIS' && user.role !== 'MEKANIK' ? String(p.mechanicName || '').trim() : '';
   await insert(
     'service_logs',
     {
       id: uuid(), unitId: unit.id, nomorSPK: unit.nomorSPK, stnkNoPolisi: unit.stnkNoPolisi, namaType: unit.namaType,
       unitMekaar: unit.unitMekaar, area: unit.area, branchId: unit.branchId, branchName: unit.branchName,
       statusBefore: unit.status, statusAfter: p.status, action,
-      keterangan: p.status === 'TIDAK DAPAT DISERVIS' ? `${p.alasanKendala}${p.keterangan ? ' - ' + p.keterangan : ''}` : p.keterangan || null,
+      keterangan: p.status === 'TIDAK DAPAT DISERVIS' ? `${p.alasanKendala}${p.keterangan ? ' - ' + p.keterangan : ''}`
+        : [manualBy && `Dikerjakan: ${manualBy} (input admin)`, p.keterangan].filter(Boolean).join(' · ') || null,
       updatedBy: user.uid, updatedByName: user.displayName, timestamp: t,
     },
     conn,
@@ -268,7 +273,14 @@ r.post('/units/:id/status', async (req: AuthedRequest, res) => {
   if (spk && (spk.isClosed || spk.statusSPK === 'NON AKTIF') && !isHO(u)) {
     return res.status(400).json({ error: `SPK ${spk.nomorSPK} sudah ${spk.statusSPK}. Hubungi Admin HO.` });
   }
-  const p = pick<any>(req.body, ['status', 'tglSvc', 'tanggalKunjungan', 'alasanKendala', 'keterangan', 'checklist']) as any;
+  const p = pick<any>(req.body, ['status', 'tglSvc', 'tanggalKunjungan', 'alasanKendala', 'keterangan', 'checklist', 'mechanicName']) as any;
+  // Mekanik wajib mencentang item checklist yang ditandai wajib oleh Admin
+  if (u.role === 'MEKANIK' && p.status === 'SUDAH SERVIS') {
+    const wajib = await query<any>('SELECT itemName FROM master_checklist WHERE isActive = 1 AND isRequired = 1');
+    const done = new Set<string>(Array.isArray(p.checklist) ? p.checklist : []);
+    const missing = wajib.map((x) => x.itemName).filter((n) => !done.has(n));
+    if (missing.length) return res.status(400).json({ error: `Checklist wajib belum dicentang: ${missing.join(', ')}` });
+  }
   let action: string;
   try {
     action = await withTx(async (c) => {
@@ -369,9 +381,17 @@ r.post('/units/bulk-status', ADMINS, async (req: AuthedRequest, res) => {
         let sql = "SELECT * FROM units WHERE isDeleted = 0 AND REPLACE(stnkNoPolisi, ' ', '') = REPLACE(?, ' ', '')";
         if (it.nomorSPK) { sql += ' AND nomorSPK = ?'; params.push(String(it.nomorSPK).trim()); }
         if (it.noMesin) { sql += ' AND noMesin = ?'; params.push(String(it.noMesin).toUpperCase().trim()); }
-        const rows = await query<any>(sql, params, c);
+        let rows = await query<any>(sql, params, c);
+        if (rows.length > 1) {
+          // Utamakan unit di SPK yang masih aktif
+          const act = await query<any>(
+            "SELECT id FROM spks WHERE id IN (?) AND isDeleted = 0 AND isClosed = 0 AND statusSPK <> 'NON AKTIF'", [rows.map((x) => x.spkId)], c);
+          const ids = new Set(act.map((x) => x.id));
+          const narrowed = rows.filter((x) => ids.has(x.spkId));
+          if (narrowed.length) rows = narrowed;
+        }
         unit = rows.length === 1 ? rows[0] : null;
-        if (rows.length > 1) { result.errors.push(`${plate}: lebih dari 1 unit cocok, sertakan No. SPK / No. Mesin`); continue; }
+        if (rows.length > 1) { result.errors.push(`${plate}: ${rows.length} unit cocok di SPK aktif, sertakan No. SPK / No. Mesin`); continue; }
       }
       const label = it.stnkNoPolisi || it.id;
       if (!unit || !canAccessBranch(u, unit.branchId)) { result.notFound.push(String(label)); continue; }

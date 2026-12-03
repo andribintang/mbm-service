@@ -2,8 +2,10 @@ import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import { useApp, isHORole } from '../lib/store';
 import { api } from '../lib/api';
 import { formatLocalDateID, getUnitPerformedServiceDate, todayYMD, exportUnits, cls } from '../lib/utils';
-import { KENDALA_OPTIONS, MOVE_UNIT_REASONS, SERVICE_CHECKLIST, type Unit, type UnitStatus } from '../types';
+import { Wrench, Pencil, MoveRight } from 'lucide-react';
+import { KENDALA_OPTIONS, MOVE_UNIT_REASONS, type Unit, type UnitStatus } from '../types';
 import { CopyButton, DataTable, Field, Modal, StatusBadge, type Column } from './ui';
+import { ChecklistPicker, useChecklist } from './checklist';
 
 /** Kolom standar tabel kendaraan: Tgl Servis kosong & Tanggal Kunjungan tampil untuk Gagal Servis. */
 export function unitColumns(opts: { actions?: (u: Unit) => ReactNode; showSPK?: boolean; showBranch?: boolean } = {}): Column<Unit>[] {
@@ -53,8 +55,12 @@ export function UnitTable({ units, exportName = 'data-kendaraan', showSPK, toolb
     showSPK,
     actions: canAct ? (u) => (
       <>
-        <button className="rounded bg-emerald-50 px-2 py-1 text-xs font-semibold text-emerald-700 hover:bg-emerald-100" onClick={() => setAction({ unit: u, mode: 'status' })}>Status</button>
-        <button className="rounded bg-sky-50 px-2 py-1 text-xs font-semibold text-sky-700 hover:bg-sky-100" onClick={() => setAction({ unit: u, mode: 'move' })}>Pindah</button>
+        {u.status === 'BELUM SERVIS' ? (
+          <button className="inline-flex items-center gap-1 rounded-lg bg-emerald-600 px-2 py-1 text-xs font-bold text-white shadow-sm hover:bg-emerald-700" onClick={() => setAction({ unit: u, mode: 'status' })}><Wrench size={12} />Proses Servis</button>
+        ) : (
+          <button className="inline-flex items-center gap-1 rounded-lg bg-slate-100 px-2 py-1 text-xs font-semibold text-slate-700 hover:bg-slate-200" onClick={() => setAction({ unit: u, mode: 'status' })}><Pencil size={12} />Ubah Status</button>
+        )}
+        <button title="Pindah kantor Mekaar" className="inline-flex items-center rounded-lg bg-sky-50 px-2 py-1 text-xs font-semibold text-sky-700 hover:bg-sky-100" onClick={() => setAction({ unit: u, mode: 'move' })}><MoveRight size={12} /></button>
         {extraActions?.(u)}
       </>
     ) : undefined,
@@ -72,19 +78,23 @@ export function UnitTable({ units, exportName = 'data-kendaraan', showSPK, toolb
 
 /** Modal admin: Proses Servis / Lapor Kendala (dengan Tanggal Kunjungan) / Reset. */
 export function UnitStatusModal({ unit, onClose, initialStatus }: { unit: Unit; onClose: () => void; initialStatus?: UnitStatus }) {
-  const { run } = useApp();
+  const { run, data, user } = useApp();
+  const items = useChecklist();
   const [status, setStatus] = useState<UnitStatus>(initialStatus || (unit.status === 'BELUM SERVIS' ? 'SUDAH SERVIS' : unit.status));
+  const mechanics = data.users.filter((x) => x.role === 'MEKANIK' && x.isActive && (!unit.branchId || x.branchId === unit.branchId));
+  const [mechanic, setMechanic] = useState(unit.status === 'SUDAH SERVIS' ? unit.serviceCompletedBy || '' : '');
   const [tglSvc, setTglSvc] = useState(unit.tglSvc || todayYMD());
   const [tglKunjungan, setTglKunjungan] = useState(unit.tanggalKunjungan || todayYMD());
   const [alasan, setAlasan] = useState(unit.alasanKendala || '');
   const [ket, setKet] = useState(unit.keterangan || '');
-  const [checklist, setChecklist] = useState<string[]>(unit.checklist || []);
+  // Input manual admin: default seluruh checklist tercentang (servis lengkap)
+  const [checklist, setChecklist] = useState<string[]>(unit.checklist?.length ? unit.checklist : items.map((i) => i.itemName));
   const [busy, setBusy] = useState(false);
 
   const submit = async () => {
     setBusy(true);
     const ok = await run(() => api(`/units/${unit.id}/status`, {
-      body: { status, tglSvc, tanggalKunjungan: tglKunjungan, alasanKendala: alasan, keterangan: ket, checklist },
+      body: { status, tglSvc, tanggalKunjungan: tglKunjungan, alasanKendala: alasan, keterangan: ket, checklist, mechanicName: user?.role !== 'MEKANIK' ? mechanic : undefined },
     }), 'Status unit diperbarui');
     setBusy(false);
     if (ok) onClose();
@@ -95,7 +105,7 @@ export function UnitStatusModal({ unit, onClose, initialStatus }: { unit: Unit; 
       footer={<><button className="btn-secondary" onClick={onClose}>Batal</button>
         <button className="btn-primary" disabled={busy || (status === 'TIDAK DAPAT DISERVIS' && !alasan)} onClick={submit}>{busy ? 'Menyimpan…' : 'Simpan'}</button></>}>
       <div className="mb-3 rounded-lg bg-slate-50 p-3 text-xs text-slate-600">
-        {unit.namaType} · {unit.nomorSPK} · {unit.unitMekaar || '-'} · Status sekarang: <StatusBadge status={unit.status} />
+        {[unit.namaType, unit.nomorSPK, unit.unitMekaar].filter(Boolean).join(' · ')} · Status sekarang: <StatusBadge status={unit.status} />
       </div>
       <div className="mb-4 grid grid-cols-3 gap-2">
         {(['SUDAH SERVIS', 'TIDAK DAPAT DISERVIS', 'BELUM SERVIS'] as UnitStatus[]).map((s) => (
@@ -109,16 +119,16 @@ export function UnitStatusModal({ unit, onClose, initialStatus }: { unit: Unit; 
       </div>
       {status === 'SUDAH SERVIS' && (
         <div className="space-y-3">
-          <Field label="Tanggal Servis"><input type="date" className="input" value={tglSvc} onChange={(e) => setTglSvc(e.target.value)} /></Field>
+          <div className="grid gap-3 sm:grid-cols-2">
+            <Field label="Tanggal Servis"><input type="date" className="input" value={tglSvc} max={todayYMD()} onChange={(e) => setTglSvc(e.target.value)} /></Field>
+            <Field label="Dikerjakan oleh (mekanik)" hint="Kosongkan bila tidak tahu">
+              <input className="input" list={`mek-${unit.id}`} value={mechanic} onChange={(e) => setMechanic(e.target.value)} placeholder="Pilih / ketik nama mekanik" />
+              <datalist id={`mek-${unit.id}`}>{mechanics.map((m) => <option key={m.uid} value={m.displayName} />)}</datalist>
+            </Field>
+          </div>
           <div>
             <span className="label">Checklist Pekerjaan</span>
-            <div className="grid grid-cols-2 gap-1">
-              {SERVICE_CHECKLIST.map((c) => (
-                <label key={c} className="flex items-center gap-2 text-sm">
-                  <input type="checkbox" checked={checklist.includes(c)} onChange={() => setChecklist((l) => l.includes(c) ? l.filter((x) => x !== c) : [...l, c])} />{c}
-                </label>
-              ))}
-            </div>
+            <ChecklistPicker items={items} value={checklist} onChange={setChecklist} />
           </div>
         </div>
       )}
