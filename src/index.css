@@ -33,9 +33,12 @@ body { @apply bg-slate-50 text-slate-800 antialiased; font-feature-settings: 'cv
 @utility btn-warning { @apply btn bg-amber-500 text-white hover:bg-amber-600; }
 @utility card { @apply rounded-2xl border border-slate-200/80 bg-white shadow-[var(--shadow-soft)]; }
 @utility chip { @apply inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[11px] font-bold; }
-@utility th { @apply whitespace-nowrap px-3 py-2.5 text-left text-[11px] font-bold uppercase tracking-wider text-slate-500; }
-@utility td { @apply whitespace-nowrap px-3 py-2.5 text-sm; }
+@utility th { @apply whitespace-nowrap px-2.5 py-2.5 text-left text-[11px] font-bold uppercase tracking-wider text-slate-500; }
+@utility td { @apply whitespace-nowrap px-2.5 py-2.5 text-sm; }
 
 @keyframes fade-up { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: none; } }
 .animate-in { animation: fade-up 0.25s ease-out both; }
-@media (prefers-reduced-motion: reduce) { .animate-in { animation: none; } }
+/* Transisi halaman tanpa transform: transform pada pembungkus membuat elemen fixed (modal) ikut terkurung */
+@keyframes fade-in { from { opacity: 0; } to { opacity: 1; } }
+.animate-page { animation: fade-in 0.2s ease-out both; }
+@media (prefers-reduced-motion: reduce) { .animate-in, .animate-page { animation: none; } }

@@ -9,35 +9,57 @@ import { ChecklistPicker, useChecklist } from './checklist';
 
 /** Kolom standar tabel kendaraan: Tgl Servis kosong & Tanggal Kunjungan tampil untuk Gagal Servis. */
 export function unitColumns(opts: { actions?: (u: Unit) => ReactNode; showSPK?: boolean; showBranch?: boolean } = {}): Column<Unit>[] {
+  // Tabel ringkas: No. Mesin digabung di bawah No. Polisi; No. Rangka & Tahun disembunyikan
+  // (tetap bisa dicari dan tetap ada di ekspor Excel).
   const cols: Column<Unit>[] = [
     {
-      key: 'stnkNoPolisi', header: 'No. Polisi',
-      render: (u) => <span className="inline-flex items-center gap-1 font-bold text-slate-800">{u.stnkNoPolisi}<CopyButton text={u.stnkNoPolisi} /></span>,
+      key: 'stnkNoPolisi', header: 'No. Polisi / Mesin',
+      value: (u) => `${u.stnkNoPolisi} ${u.noMesin} ${u.noRangka} ${u.tahunPembuatan || ''}`,
+      render: (u) => (
+        <div className="leading-tight">
+          <span className="inline-flex items-center gap-1 font-bold text-slate-900">{u.stnkNoPolisi}<CopyButton text={u.stnkNoPolisi} /></span>
+          <div className="flex items-center gap-1 font-mono text-[11px] text-slate-500">
+            {u.noMesin || <span className="font-sans text-rose-400">No. mesin kosong</span>}<CopyButton text={u.noMesin} className="p-0.5" />
+          </div>
+        </div>
+      ),
     },
     {
-      key: 'noMesin', header: 'No. Mesin',
-      render: (u) => u.noMesin ? <span className="inline-flex items-center gap-1 font-mono text-xs">{u.noMesin}<CopyButton text={u.noMesin} /></span> : <span className="text-rose-400">-</span>,
+      key: 'namaType', header: 'Tipe',
+      render: (u) => <span className="block max-w-[140px] truncate text-xs 2xl:max-w-[220px]" title={`${u.namaType || ''}${u.tahunPembuatan ? ' · ' + u.tahunPembuatan : ''}`}>{u.namaType || '-'}</span>,
     },
-    { key: 'noRangka', header: 'No. Rangka', render: (u) => <span className="font-mono text-xs">{u.noRangka || <span className="text-rose-400">-</span>}</span> },
-    { key: 'namaType', header: 'Tipe' },
-    { key: 'tahunPembuatan', header: 'Tahun' },
   ];
-  if (opts.showSPK !== false) cols.push({ key: 'nomorSPK', header: 'No. SPK' });
-  if (opts.showBranch !== false) cols.push({ key: 'branchName', header: 'Bengkel', render: (u) => u.branchName || <span className="text-amber-600">Belum dialokasi</span> });
+  if (opts.showSPK !== false) cols.push({ key: 'nomorSPK', header: 'No. SPK', render: (u) => <span className="block max-w-[150px] truncate text-xs 2xl:max-w-[260px]" title={u.nomorSPK}>{u.nomorSPK}</span> });
+  if (opts.showBranch !== false) cols.push({ key: 'branchName', header: 'Bengkel', render: (u) => <span className="block max-w-[120px] truncate text-xs" title={u.branchName || ''}>{u.branchName || <span className="text-amber-600">Belum dialokasi</span>}</span> });
   cols.push(
-    { key: 'cabangPNM', header: 'Cabang PNM' },
-    { key: 'unitMekaar', header: 'Unit Mekaar' },
-    { key: 'status', header: 'Status', render: (u) => <StatusBadge status={u.status} /> },
-    { key: 'tglSvc', header: 'Tgl Servis', value: (u) => getUnitPerformedServiceDate(u), render: (u) => (u.status === 'SUDAH SERVIS' ? formatLocalDateID(getUnitPerformedServiceDate(u)) : '') },
-    { key: 'tanggalKunjungan', header: 'Tgl Kunjungan', render: (u) => (u.status === 'TIDAK DAPAT DISERVIS' ? formatLocalDateID(u.tanggalKunjungan) : '') },
+    {
+      key: 'unitMekaar', header: 'Unit Mekaar / PNM',
+      value: (u) => `${u.unitMekaar || ''} ${u.cabangPNM || ''}`,
+      render: (u) => (
+        <div className="max-w-[170px] leading-tight 2xl:max-w-[260px]">
+          <div className="truncate text-sm" title={u.unitMekaar || ''}>{u.unitMekaar || '-'}</div>
+          <div className="truncate text-[11px] text-slate-500">{u.cabangPNM || '-'}</div>
+        </div>
+      ),
+    },
+    {
+      key: 'status', header: 'Status',
+      render: (u) => <div className="leading-tight"><StatusBadge status={u.status} />{u.updatedByName && <div className="mt-0.5 max-w-[130px] truncate text-[10px] text-slate-400" title={`Diupdate oleh ${u.updatedByName}`}>oleh {u.updatedByName}</div>}</div>,
+    },
+    {
+      // Satu kolom tanggal: Tgl Servis untuk SUDAH SERVIS, Tgl Kunjungan untuk GAGAL SERVIS (Tgl Servis tetap kosong)
+      key: 'tglSvc', header: 'Tanggal',
+      value: (u) => (u.status === 'SUDAH SERVIS' ? getUnitPerformedServiceDate(u) : u.status === 'TIDAK DAPAT DISERVIS' ? u.tanggalKunjungan : ''),
+      render: (u) => u.status === 'SUDAH SERVIS' ? <span className="text-xs">{formatLocalDateID(getUnitPerformedServiceDate(u))}</span>
+        : u.status === 'TIDAK DAPAT DISERVIS' ? <span className="text-xs" title="Tanggal kunjungan">{formatLocalDateID(u.tanggalKunjungan)}<span className="block text-[10px] text-slate-400">kunjungan</span></span> : '',
+    },
     {
       key: 'keterangan', header: 'Keterangan',
       value: (u) => [u.alasanKendala, u.keterangan].filter(Boolean).join(' - '),
-      render: (u) => <span className="block max-w-[240px] truncate text-xs" title={[u.alasanKendala, u.keterangan].filter(Boolean).join(' - ')}>
+      render: (u) => <span className="block max-w-[140px] truncate text-xs" title={[u.alasanKendala, u.keterangan].filter(Boolean).join(' - ')}>
         {u.status === 'TIDAK DAPAT DISERVIS' && u.alasanKendala && <b className="text-rose-600">{u.alasanKendala}. </b>}{u.keterangan}
       </span>,
     },
-    { key: 'updatedByName', header: 'Diupdate', render: (u) => <span className="text-xs text-slate-500">{u.updatedByName || '-'}</span> },
   );
   if (opts.actions) cols.push({ key: '_act', header: 'Aksi', sortable: false, render: (u) => <div className="flex gap-1" onClick={(e) => e.stopPropagation()}>{opts.actions!(u)}</div> });
   return cols;
@@ -56,9 +78,9 @@ export function UnitTable({ units, exportName = 'data-kendaraan', showSPK, toolb
     actions: canAct ? (u) => (
       <>
         {u.status === 'BELUM SERVIS' ? (
-          <button className="inline-flex items-center gap-1 rounded-lg bg-emerald-600 px-2 py-1 text-xs font-bold text-white shadow-sm hover:bg-emerald-700" onClick={() => setAction({ unit: u, mode: 'status' })}><Wrench size={12} />Proses Servis</button>
+          <button className="inline-flex items-center gap-1 rounded-lg bg-emerald-600 px-2 py-1 text-xs font-bold text-white shadow-sm hover:bg-emerald-700" onClick={() => setAction({ unit: u, mode: 'status' })}><Wrench size={12} />Proses</button>
         ) : (
-          <button className="inline-flex items-center gap-1 rounded-lg bg-slate-100 px-2 py-1 text-xs font-semibold text-slate-700 hover:bg-slate-200" onClick={() => setAction({ unit: u, mode: 'status' })}><Pencil size={12} />Ubah Status</button>
+          <button className="inline-flex items-center gap-1 rounded-lg bg-slate-100 px-2 py-1 text-xs font-semibold text-slate-700 hover:bg-slate-200" onClick={() => setAction({ unit: u, mode: 'status' })}><Pencil size={12} />Ubah</button>
         )}
         <button title="Pindah kantor Mekaar" className="inline-flex items-center rounded-lg bg-sky-50 px-2 py-1 text-xs font-semibold text-sky-700 hover:bg-sky-100" onClick={() => setAction({ unit: u, mode: 'move' })}><MoveRight size={12} /></button>
         {extraActions?.(u)}
