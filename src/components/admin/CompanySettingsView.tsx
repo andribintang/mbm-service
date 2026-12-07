@@ -5,9 +5,10 @@ import { api } from '../../lib/api';
 import { compressImage, formatDateTime, waLink } from '../../lib/utils';
 import type { CompanySettings } from '../../types';
 import { CopyButton, Field, PageHeader } from '../ui';
+import DataCleanup from './DataCleanup';
 
 export default function CompanySettingsView() {
-  const { data, run } = useApp();
+  const { data, run, user } = useApp();
   const [f, setF] = useState<CompanySettings>(data.settings);
   useEffect(() => setF(data.settings), [data.settings.updatedAt]); // eslint-disable-line
   const set = (k: keyof CompanySettings, v: any) => setF((x) => ({ ...x, [k]: v }));
@@ -63,6 +64,7 @@ export default function CompanySettingsView() {
           <div className="flex items-center gap-2 font-mono text-brand-700">{publicUrl}<CopyButton text={publicUrl} /></div>
         </div>
       </div>
+      {user?.role === 'SUPER_ADMIN' && <DataCleanup />}
     </div>
   );
 }

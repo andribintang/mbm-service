@@ -151,8 +151,11 @@ r.get('/data', authenticate, async (req: AuthedRequest, res) => {
         [bid, roleLike],
       );
   const serviceLogs = ho
-    ? await query('SELECT * FROM service_logs ORDER BY timestamp DESC LIMIT 3000')
-    : await query('SELECT * FROM service_logs WHERE branchId = ? ORDER BY timestamp DESC LIMIT 3000', [bid]);
+    // Log milik unit/SPK yang sudah dihapus tidak ikut ditampilkan (riwayat tetap tersimpan)
+    ? await query(`SELECT l.* FROM service_logs l JOIN units u ON u.id = l.unitId AND u.isDeleted = 0
+        JOIN spks s ON s.id = u.spkId AND s.isDeleted = 0 ORDER BY l.timestamp DESC LIMIT 3000`)
+    : await query(`SELECT l.* FROM service_logs l JOIN units u ON u.id = l.unitId AND u.isDeleted = 0
+        JOIN spks s ON s.id = u.spkId AND s.isDeleted = 0 WHERE l.branchId = ? ORDER BY l.timestamp DESC LIMIT 3000`, [bid]);
   const settings = await one('SELECT * FROM company_settings WHERE id = ?', ['general']);
   const importMappings = ho ? await query('SELECT * FROM import_mappings ORDER BY name') : [];
   const extras = await loadExtras(u);
