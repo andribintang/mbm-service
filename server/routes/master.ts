@@ -253,6 +253,74 @@ r.delete('/users/:uid', requireRoles('SUPER_ADMIN'), async (req: AuthedRequest, 
   res.json({ ok: true });
 });
 
+// ---------- AKSI MASSAL PENGGUNA ----------
+/** Ambil pengguna target aksi massal; akun sendiri & Super Admin (bagi non-Super) dilewati. */
+async function bulkTargets(req: AuthedRequest) {
+  const uids: string[] = Array.isArray(req.body?.uids) ? [...new Set<string>(req.body.uids.map(String))].slice(0, 1000) : [];
+  if (!uids.length) return { rows: [] as any[], skipped: [] as { name: string; reason: string }[] };
+  const all = await query<any>(`SELECT * FROM users WHERE uid IN (${uids.map(() => '?').join(',')})`, uids);
+  const skipped: { name: string; reason: string }[] = [];
+  const rows = all.filter((u) => {
+    if (u.uid === req.user!.uid) { skipped.push({ name: u.displayName, reason: 'akun Anda sendiri' }); return false; }
+    if (u.role === 'SUPER_ADMIN' && !isSuper(req.user)) { skipped.push({ name: u.displayName, reason: 'Super Admin' }); return false; }
+    return true;
+  });
+  return { rows, skipped };
+}
+const namesOf = (rows: any[]) => rows.slice(0, 20).map((u) => u.displayName).join(', ') + (rows.length > 20 ? ', …' : '');
+
+// Ubah role dan/atau cabang banyak pengguna sekaligus
+r.post('/users/bulk-update', HO, async (req: AuthedRequest, res) => {
+  const { rows, skipped } = await bulkTargets(req);
+  if (!rows.length) return res.status(400).json({ error: 'Tidak ada pengguna yang bisa diubah.', skipped });
+  const d = req.body?.data || {};
+  const data: any = {};
+  if (d.role) {
+    const err = guardRole(req.user, d.role);
+    if (err) return res.status(403).json({ error: err });
+    data.role = d.role;
+  }
+  if ('branchId' in d) Object.assign(data, await branchInfo(d.branchId || null));
+  if (!Object.keys(data).length) return res.status(400).json({ error: 'Tidak ada kolom yang diubah.' });
+  const sets = Object.keys(data).map((k) => `\`${k}\` = ?`).join(', ');
+  await exec(`UPDATE users SET ${sets}, updatedAt = ? WHERE uid IN (${rows.map(() => '?').join(',')})`,
+    [...Object.values(data), now(), ...rows.map((u) => u.uid)]);
+  await logActivity(req.user!, 'BULK_UPDATE_USER', 'users', null, `Edit massal ${rows.length} pengguna (${Object.keys(data).filter((k) => k === 'role' || k === 'branchName').join(', ')}): ${namesOf(rows)}`, null, { uids: rows.map((u) => u.uid), data });
+  await bumpVersion();
+  res.json({ ok: true, updated: rows.length, skipped });
+});
+
+// Setujui / aktifkan / nonaktifkan banyak pengguna
+r.post('/users/bulk-status', HO, async (req: AuthedRequest, res) => {
+  const action = String(req.body?.action || '');
+  const t = now();
+  const by = req.user!.displayName;
+  const map: Record<string, any> = {
+    APPROVE: { accountStatus: 'ACTIVE', isActive: 1, approvedAt: t, approvedBy: by, rejectionReason: null },
+    ACTIVATE: { accountStatus: 'ACTIVE', isActive: 1 },
+    DEACTIVATE: { accountStatus: 'INACTIVE', isActive: 0 },
+  };
+  const data = map[action];
+  if (!data) return res.status(400).json({ error: 'Aksi tidak dikenal.' });
+  const { rows, skipped } = await bulkTargets(req);
+  if (!rows.length) return res.status(400).json({ error: 'Tidak ada pengguna yang bisa diubah.', skipped });
+  const sets = Object.keys(data).map((k) => `\`${k}\` = ?`).join(', ');
+  await exec(`UPDATE users SET ${sets}, updatedAt = ? WHERE uid IN (${rows.map(() => '?').join(',')})`,
+    [...Object.values(data), t, ...rows.map((u) => u.uid)]);
+  await logActivity(req.user!, `BULK_USER_${action}`, 'users', null, `${action} massal ${rows.length} akun: ${namesOf(rows)}`);
+  await bumpVersion();
+  res.json({ ok: true, updated: rows.length, skipped });
+});
+
+r.post('/users/bulk-delete', requireRoles('SUPER_ADMIN'), async (req: AuthedRequest, res) => {
+  const { rows, skipped } = await bulkTargets(req);
+  if (!rows.length) return res.status(400).json({ error: 'Tidak ada pengguna yang bisa dihapus.', skipped });
+  await exec(`DELETE FROM users WHERE uid IN (${rows.map(() => '?').join(',')})`, rows.map((u) => u.uid));
+  await logActivity(req.user!, 'BULK_DELETE_USER', 'users', null, `Hapus massal ${rows.length} pengguna: ${namesOf(rows)}`);
+  await bumpVersion();
+  res.json({ ok: true, deleted: rows.length, skipped });
+});
+
 // ---------- TEMPLATE MAPPING IMPOR ----------
 r.post('/import-mappings', HO, async (req: AuthedRequest, res) => {
   const name = String(req.body?.name || '').trim();
