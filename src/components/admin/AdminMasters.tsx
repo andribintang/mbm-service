@@ -175,7 +175,7 @@ function MasterCrud<T extends { id: string; isActive: boolean }>({
       {del && (
         <ConfirmModal open danger title="Konfirmasi Hapus" onClose={() => setDel(null)} confirmLabel="Hapus"
           message={<>Hapus <b>{nameOf(del)}</b>? Tindakan ini tidak dapat dibatalkan.
-            {deleteBlocked?.(del) && <div className="mt-2 rounded-xl bg-amber-50 p-2.5 text-xs text-amber-800">Tidak bisa dihapus: {deleteBlocked(del)}. Nonaktifkan saja.</div>}</>}
+            {deleteBlocked?.(del) && <div className="mt-2 rounded-xl bg-amber-50 p-2.5 text-xs text-amber-800">Tidak bisa dihapus: {deleteBlocked(del)}. Hapus/pindahkan unitnya di Data Kendaraan (matikan centang "Hanya SPK aktif" agar unit di SPK nonaktif/closed ikut terlihat), hapus SPK-nya, atau nonaktifkan cabang ini.</div>}</>}
           onConfirm={async () => { await run(() => api(`/${endpoint}/${del.id}`, { method: 'DELETE' }), 'Data dihapus'); setDel(null); }} />
       )}
       {/* Datalist dipakai form tunggal & edit massal */}
@@ -357,7 +357,14 @@ export function AdminMasterCabang() {
   return (
     <MasterCrud title="Master Cabang Bengkel" subtitle="Daftar bengkel AHASS / cabang PT Bintang Motor" entity="Cabang Bengkel"
       rows={rows} endpoint="branches" nameOf={(r) => r.branchName} searchPlaceholder="Cari kode, nama cabang, region, PIC…"
-      deleteBlocked={(r) => (count(r.id) ? `masih memiliki ${count(r.id)} unit` : null)}
+      deleteBlocked={(r) => {
+        if (!count(r.id)) return null;
+        // Sebut SPK-nya, karena unit di SPK nonaktif/closed tersembunyi oleh filter "Hanya SPK aktif" di Data Kendaraan
+        const bySpk = new Map<string, number>();
+        data.units.forEach((u) => u.branchId === r.id && bySpk.set(u.spkId || '', (bySpk.get(u.spkId || '') || 0) + 1));
+        const list = [...bySpk].map(([sid, n]) => { const s = data.spks.find((x) => x.id === sid); return `${s?.nomorSPK || '?'} (${n}${s?.statusSPK ? `, ${s.statusSPK}` : ''})`; });
+        return `masih memiliki ${count(r.id)} unit di SPK ${list.slice(0, 5).join(', ')}${list.length > 5 ? ', …' : ''}`;
+      }}
       importCfg={{ keyField: 'branchCode', columns: [
         { key: 'branchCode', label: 'Kode Cabang', required: true, example: 'PTK', aliases: ['kode'], note: 'Unik. Dipakai untuk mencocokkan data lama.' },
         { key: 'branchName', label: 'Nama Cabang', required: true, example: 'Bengkel Pontianak', aliases: ['nama', 'cabang'] },

@@ -60,8 +60,12 @@ function crud(path: string, table: string, fields: string[], label: string, name
     const before = await one<any>(`SELECT * FROM ${table} WHERE id = ?`, [id]);
     if (!before) return res.status(404).json({ error: `${label} tidak ditemukan.` });
     if (table === 'master_branches') {
-      const used = await one<any>('SELECT COUNT(*) c FROM units WHERE branchId = ? AND isDeleted = 0', [id]);
-      if (used.c > 0) return res.status(409).json({ error: `Cabang masih memiliki ${used.c} unit. Pindahkan unit terlebih dahulu atau nonaktifkan cabang.` });
+      // Hanya unit aktif di SPK yang belum dihapus (sama dengan yang terlihat di aplikasi)
+      const used = await query<any>(
+        `SELECT s.nomorSPK, s.statusSPK, COUNT(*) c FROM units u JOIN spks s ON s.id = u.spkId AND s.isDeleted = 0
+         WHERE u.branchId = ? AND u.isDeleted = 0 GROUP BY s.id, s.nomorSPK, s.statusSPK`, [id]);
+      const total = used.reduce((a, x) => a + Number(x.c), 0);
+      if (total > 0) return res.status(409).json({ error: `Cabang masih memiliki ${total} unit di SPK ${used.slice(0, 5).map((x) => `${x.nomorSPK} (${x.c}${x.statusSPK ? `, ${x.statusSPK}` : ''})`).join(', ')}${used.length > 5 ? ', …' : ''}. Pindahkan/hapus unit atau SPK tersebut, atau nonaktifkan cabang.` });
     }
     await exec(`DELETE FROM ${table} WHERE id = ?`, [id]);
     await logActivity(req.user!, 'DELETE', table, id, `Menghapus ${label}: ${before[nameField]}`, before, null);
@@ -168,7 +172,8 @@ function crud(path: string, table: string, fields: string[], label: string, name
     const skipped: { name: string; reason: string }[] = [];
     let deletable = rows;
     if (table === 'master_branches') {
-      const used = await query<any>(`SELECT branchId, COUNT(*) c FROM units WHERE isDeleted = 0 AND branchId IN (${ph}) GROUP BY branchId`, ids);
+      const used = await query<any>(`SELECT u.branchId, COUNT(*) c FROM units u JOIN spks s ON s.id = u.spkId AND s.isDeleted = 0
+        WHERE u.isDeleted = 0 AND u.branchId IN (${ph}) GROUP BY u.branchId`, ids);
       const usedMap = new Map(used.map((u) => [u.branchId, Number(u.c)]));
       deletable = rows.filter((x) => {
         const c = usedMap.get(x.id);
