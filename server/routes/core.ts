@@ -15,13 +15,37 @@ const publicUser = (row: any): User => {
 };
 
 // ---------- AUTH ----------
+/**
+ * Batasi tebak password: maks. 8 gagal per email dalam 15 menit.
+ * Dihitung per email (bukan IP) karena semua request lewat Cloudflare + nginx.
+ */
+const LOGIN_MAX_FAIL = 8;
+const LOGIN_WINDOW_MS = 15 * 60 * 1000;
+const loginFails = new Map<string, { n: number; until: number }>();
+function loginBlocked(email: string) {
+  const f = loginFails.get(email);
+  if (!f) return 0;
+  if (Date.now() > f.until) { loginFails.delete(email); return 0; }
+  return f.n >= LOGIN_MAX_FAIL ? Math.ceil((f.until - Date.now()) / 60000) : 0;
+}
+function loginFailed(email: string) {
+  const f = loginFails.get(email);
+  if (!f || Date.now() > f.until) loginFails.set(email, { n: 1, until: Date.now() + LOGIN_WINDOW_MS });
+  else f.n++;
+  if (loginFails.size > 10000) loginFails.clear(); // jaga memori
+}
+
 r.post('/auth/login', async (req, res) => {
   const email = String(req.body?.email || '').trim().toLowerCase();
   const password = String(req.body?.password || '');
+  const wait = loginBlocked(email);
+  if (wait) return res.status(429).json({ error: `Terlalu banyak percobaan login gagal. Coba lagi dalam ${wait} menit.` });
   const row = await one<any>('SELECT * FROM users WHERE email = ?', [email]);
   if (!row || !(await bcrypt.compare(password, row.passwordHash))) {
+    loginFailed(email);
     return res.status(401).json({ error: 'Email atau password salah.' });
   }
+  loginFails.delete(email);
   const status = row.accountStatus;
   if (status === 'PENDING_APPROVAL') return res.status(403).json({ error: 'Akun Anda masih menunggu persetujuan Admin HO.' });
   if (status === 'REJECTED') return res.status(403).json({ error: `Pendaftaran akun ditolak${row.rejectionReason ? ': ' + row.rejectionReason : '.'}` });

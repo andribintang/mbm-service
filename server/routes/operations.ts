@@ -437,6 +437,11 @@ r.post('/units/bulk-status', ADMINS, async (req: AuthedRequest, res) => {
       }
       const label = it.stnkNoPolisi || it.id;
       if (!unit || !(await canAccessUnit(u, unit, c))) { result.notFound.push(String(label)); continue; }
+      // Sama dengan update per unit: SPK CLOSED / NON AKTIF hanya boleh diubah Admin HO
+      if (!isHO(u)) {
+        const spk = await one<any>('SELECT nomorSPK, isClosed, statusSPK FROM spks WHERE id = ?', [unit.spkId], c);
+        if (spk && (spk.isClosed || spk.statusSPK === 'NON AKTIF')) { result.errors.push(`${label}: SPK ${spk.nomorSPK} sudah ${spk.statusSPK}`); continue; }
+      }
       const status = String(it.status || '').toUpperCase().trim();
       const norm: UnitStatus | null =
         status.startsWith('SUDAH') ? 'SUDAH SERVIS' : status.startsWith('BELUM') ? 'BELUM SERVIS'

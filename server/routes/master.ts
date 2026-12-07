@@ -268,7 +268,9 @@ async function branchInfo(branchId?: string | null) {
   return { branchId: b?.id ?? null, branchName: b?.branchName ?? null, area: b?.area ?? null, region: b?.region ?? null };
 }
 
+const ROLES = ['SUPER_ADMIN', 'ADMIN_HO', 'ADMIN_CABANG', 'MEKANIK'];
 function guardRole(actor: AuthedRequest['user'], role?: string) {
+  if (role !== undefined && role !== null && !ROLES.includes(role)) return 'Role tidak valid.';
   if (role === 'SUPER_ADMIN' && !isSuper(actor)) return 'Hanya Super Admin yang dapat memberi role Super Admin.';
   return null;
 }
