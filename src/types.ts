@@ -241,7 +241,7 @@ export interface ServiceLog {
   branchName?: string | null;
   statusBefore?: string | null;
   statusAfter?: string | null;
-  action: 'SERVICE_COMPLETED' | 'SERVICE_FAILED' | 'MOVE_UNIT' | 'UPDATE_SERVICE';
+  action: 'SERVICE_COMPLETED' | 'SERVICE_FAILED' | 'MOVE_UNIT' | 'UPDATE_SERVICE' | 'CHANGE_BRANCH';
   keterangan?: string | null;
   updatedBy?: string | null;
   updatedByName?: string | null;

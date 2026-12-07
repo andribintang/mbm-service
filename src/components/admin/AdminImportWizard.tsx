@@ -8,6 +8,7 @@ import { api } from '../../lib/api';
 import { addMonthsYMD, cls, DEFAULT_MASA_BERLAKU, exportRows, formatLicensePlate, formatLocalDateID, MASA_BERLAKU_OPTIONS, parseDateToYYYYMMDD, plateKey, todayYMD } from '../../lib/utils';
 import { IMPORT_FIELDS } from '../../types';
 import { Field, PageHeader } from '../ui';
+import ProblemList, { type Problem } from './ProblemList';
 
 const norm = (s: string) => String(s).toLowerCase().replace(/[^a-z0-9]/g, '');
 const NO_SPK = '(tanpa no. SPK)';
@@ -34,7 +35,7 @@ function detectHeaderRow(aoa: any[][]) {
   return best + 1;
 }
 
-type Result = { nomorSPK: string; spkCreated: boolean; inserted: number; updated: number; skipped: number; duplicatesInFile: number; invalid: number; error?: string };
+type Result = { nomorSPK: string; problems?: Problem[]; spkCreated: boolean; inserted: number; updated: number; skipped: number; duplicatesInFile: number; invalid: number; error?: string };
 
 export default function AdminImportWizard({ onDone }: { onDone: () => void }) {
   const { data, run, toast, refresh } = useApp();
@@ -62,7 +63,9 @@ export default function AdminImportWizard({ onDone }: { onDone: () => void }) {
     if (!wb || !sheet) return { headers: [] as string[], rawRows: [] as any[][] };
     const aoa = aoaOf(wb, sheet);
     const h = (aoa[headerRow - 1] || []).map((x: any, i: number) => String(x || `Kolom ${i + 1}`).trim());
-    return { headers: h, rawRows: aoa.slice(headerRow).filter((r) => r.some((c: any) => String(c).trim() !== '')) };
+    // __row = nomor baris di Excel, untuk menjelaskan baris yang dilewati
+    const rows = aoa.slice(headerRow).map((r, i) => Object.assign(r, { __row: headerRow + 1 + i }));
+    return { headers: h, rawRows: rows.filter((r) => r.some((c: any) => String(c).trim() !== '')) };
   }, [wb, sheet, headerRow]);
 
   /** Mapping otomatis: alias → template tersimpan yang cocok → mapping terakhir yang dipakai. */
@@ -106,6 +109,7 @@ export default function AdminImportWizard({ onDone }: { onDone: () => void }) {
     if (o.tglLastService) o.tglLastService = parseDateToYYYYMMDD(o.tglLastService);
     if (o.stnkNoPolisi) o.stnkNoPolisi = formatLicensePlate(String(o.stnkNoPolisi));
     o.nomorSPK = o.nomorSPK != null && String(o.nomorSPK).trim() ? String(o.nomorSPK).trim() : '';
+    o.__row = (r as any).__row;
     return o;
   }), [rawRows, mapping, headers]);
 
@@ -120,18 +124,21 @@ export default function AdminImportWizard({ onDone }: { onDone: () => void }) {
   const togglePick = (k: string) => { const s = new Set(selected); s.has(k) ? s.delete(k) : s.add(k); setPicked(s.size ? s : new Set(['__none__'])); };
 
   const validation = useMemo(() => {
-    const seen = new Set<string>();
+    const seen = new Map<string, number>();
     const valid: any[] = []; let invalid = 0; let dup = 0;
+    const problems: Problem[] = [];
     for (const r of mapped) {
       const k0 = r.nomorSPK || NO_SPK;
       if (!selected.has(k0)) continue;
       const spk = spkName(k0);
-      if (!r.stnkNoPolisi || !spk) { invalid++; continue; }
+      const label = r.stnkNoPolisi || r.noMesin || r.noRangka || '-';
+      if (!r.stnkNoPolisi) { invalid++; problems.push({ row: r.__row, label, reason: 'No. Polisi kosong' }); continue; }
+      if (!spk) { invalid++; problems.push({ row: r.__row, label, reason: 'No. SPK kosong — isi kolom No. SPK atau ketik nomor SPK untuk baris tanpa SPK' }); continue; }
       const k = `${spk}___${plateKey(r.stnkNoPolisi)}___${String(r.noMesin || '').toUpperCase().trim()}`;
-      if (seen.has(k)) { dup++; continue; }
-      seen.add(k); valid.push({ ...r, nomorSPK: spk });
+      if (seen.has(k)) { dup++; problems.push({ row: r.__row, label, reason: `Duplikat: No. Polisi & No. Mesin sama dengan baris ${seen.get(k)} (SPK ${spk})` }); continue; }
+      seen.set(k, r.__row); valid.push({ ...r, nomorSPK: spk });
     }
-    return { valid, invalid, dup };
+    return { valid, invalid, dup, problems };
   }, [mapped, selected, fallbackSpk]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // Pemetaan per kolom Bengkel (opsional, hanya bila file punya kolom Bengkel)
@@ -207,6 +214,12 @@ export default function AdminImportWizard({ onDone }: { onDone: () => void }) {
     [Object.fromEntries(IMPORT_FIELDS.map((f) => [f.label, f.key === 'stnkNoPolisi' ? 'B 1234 ABC' : f.key === 'nomorSPK' ? 'SPK/001/2026' : '']))],
     'template-import-spk',
   );
+  const failedRows: Problem[] = [
+    ...validation.problems,
+    ...results.flatMap((r) => r.error
+      ? (bySpk.find(([k]) => k === r.nomorSPK)?.[1] || []).map((x: any) => ({ row: x.__row, label: x.stnkNoPolisi, reason: `SPK ${r.nomorSPK} gagal disimpan: ${r.error}` }))
+      : r.problems || []),
+  ].sort((a, b) => Number(a.row || 0) - Number(b.row || 0));
   const reset = () => { setStep(0); setWb(null); setResults([]); setMapping({}); setPicked(new Set()); setAlloc({}); setTargets([]); setFallbackSpk(''); };
   const mappedCount = Object.values(mapping).filter(Boolean).length;
   const canImport = !!mapping.stnkNoPolisi && finalRows.length > 0;
@@ -378,6 +391,10 @@ export default function AdminImportWizard({ onDone }: { onDone: () => void }) {
             </div>
           </div>
 
+          {validation.problems.length > 0 && (
+            <ProblemList fileName="import-spk-dilewati" title="Baris yang tidak akan diimpor" problems={validation.problems} />
+          )}
+
           {/* Ringkasan & preview */}
           <div className="card p-4">
             <div className="grid grid-cols-2 gap-2 sm:grid-cols-3 lg:grid-cols-6">
@@ -441,6 +458,7 @@ export default function AdminImportWizard({ onDone }: { onDone: () => void }) {
               </div>
             ))}
           </div>
+          {failedRows.length > 0 && <div className="mx-auto mt-4 max-w-2xl"><ProblemList fileName="import-spk-gagal" title="Tidak diimpor" problems={failedRows} /></div>}
           <div className="mt-6 flex justify-center gap-2">
             <button className="btn-secondary" onClick={reset}>Impor file lain</button>
             <button className="btn-primary" onClick={onDone}>Lihat Master SPK</button>

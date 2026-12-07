@@ -61,10 +61,11 @@ export default function AdminMonitoring() {
           <div className="max-h-[480px] divide-y divide-slate-100 overflow-y-auto">
             {data.serviceLogs.slice(0, 60).map((l) => (
               <div key={l.id} className="flex items-start gap-3 py-2 text-sm">
-                <div className={`mt-1 h-2.5 w-2.5 shrink-0 rounded-full ${l.action === 'SERVICE_COMPLETED' ? 'bg-emerald-500' : l.action === 'SERVICE_FAILED' ? 'bg-rose-500' : l.action === 'MOVE_UNIT' ? 'bg-sky-500' : 'bg-slate-400'}`} />
+                <div className={`mt-1 h-2.5 w-2.5 shrink-0 rounded-full ${l.action === 'SERVICE_COMPLETED' ? 'bg-emerald-500' : l.action === 'SERVICE_FAILED' ? 'bg-rose-500' : l.action === 'MOVE_UNIT' || l.action === 'CHANGE_BRANCH' ? 'bg-sky-500' : 'bg-slate-400'}`} />
                 <div className="min-w-0 flex-1">
-                  <div><b>{l.stnkNoPolisi}</b> <span className="text-slate-500">{l.namaType}</span> {l.statusAfter && l.action !== 'MOVE_UNIT' && <StatusBadge status={l.statusAfter} />}
-                    {l.action === 'MOVE_UNIT' && <span className="rounded bg-sky-100 px-1.5 text-[11px] font-bold text-sky-700">PINDAH UNIT</span>}</div>
+                  <div><b>{l.stnkNoPolisi}</b> <span className="text-slate-500">{l.namaType}</span> {l.statusAfter && l.action !== 'MOVE_UNIT' && l.action !== 'CHANGE_BRANCH' && <StatusBadge status={l.statusAfter} />}
+                    {l.action === 'MOVE_UNIT' && <span className="rounded bg-sky-100 px-1.5 text-[11px] font-bold text-sky-700">PINDAH UNIT</span>}
+                    {l.action === 'CHANGE_BRANCH' && <span className="rounded bg-sky-100 px-1.5 text-[11px] font-bold text-sky-700">UBAH CABANG</span>}</div>
                   <div className="text-xs text-slate-500">{l.updatedByName} · {l.branchName || '-'} · {l.unitMekaar || '-'} · SPK {l.nomorSPK}</div>
                   {l.keterangan && <div className="text-xs text-slate-600">{l.keterangan}</div>}
                 </div>
