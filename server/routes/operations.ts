@@ -4,7 +4,7 @@ import { authenticate, requireRoles, isHO, canAccessBranch, type AuthedRequest }
 import { ensureCabangPNM, ensureUnitMekaar, nameKey } from '../masterMatch';
 import { logActivity, notify, recalcSPK, normalizeDate, formatPlate, addMonthsYMD } from '../services';
 import type { User, UnitStatus } from '../../src/types';
-import extras from './extras';
+import extras, { pickSpk } from './extras';
 
 const r = Router();
 r.use(authenticate);
@@ -528,6 +528,97 @@ r.post('/units/bulk-status', ADMINS, async (req: AuthedRequest, res) => {
     for (const id of spkIds) await recalcSPK(id, c);
   });
   await logActivity(u, 'BULK_UPDATE_STATUS', 'units', null, `Bulk update status ${result.updated} unit`);
+  await bumpVersion();
+  res.json(result);
+});
+
+/**
+ * Update Massal: nopol yang tidak ada di SPK mana pun didaftarkan sebagai kendaraan baru (SPK Tambahan),
+ * lalu masuk ke Verifikasi Motor Baru agar dilengkapi & diverifikasi Admin Cabang.
+ * items: [{ __row?, stnkNoPolisi, noMesin?, nomorSPK?, unitMekaar?, branchId?, status?, tglSvc?, tanggalKunjungan?, alasanKendala?, keterangan?, mechanicName?, checklist? }]
+ */
+r.post('/units/bulk-new', ADMINS, async (req: AuthedRequest, res) => {
+  const u = req.user!;
+  const items: any[] = Array.isArray(req.body?.items) ? req.body.items.slice(0, 2000) : [];
+  const result = { created: 0, failed: [] as { row?: number; label: string; reason: string }[] };
+  const t = now();
+  const spkIds = new Set<string>();
+  const created: { plate: string; branchId: string | null; branchName: string | null; nomorSPK: string }[] = [];
+  for (const it of items) {
+    const plate = formatPlate(it.stnkNoPolisi);
+    const label = plate || String(it.stnkNoPolisi || '-');
+    const fail = (reason: string) => result.failed.push({ row: it.__row, label, reason });
+    if (!plate || plate.replace(/\s/g, '').length < 3) { fail('No. Polisi kosong / tidak valid'); continue; }
+    try {
+      await withTx(async (c) => {
+        const dup = await one<any>(
+          `SELECT u.nomorSPK FROM units u JOIN spks s ON s.id = u.spkId
+            WHERE u.isDeleted = 0 AND s.isDeleted = 0 AND REPLACE(u.stnkNoPolisi, ' ', '') = ? LIMIT 1`, [plate.replace(/\s/g, '')], c);
+        if (dup) throw Object.assign(new Error(`Sudah terdaftar di SPK ${dup.nomorSPK}`), { status: 409 });
+        const um = it.unitMekaar ? await ensureUnitMekaar(it.unitMekaar, {}, c) : null;
+        // Cabang: Admin Cabang = cabangnya sendiri; Admin HO = kolom BENGKEL di file (bila ada)
+        let branchId: string | null = isHO(u) ? (it.branchId || null) : u.branchId || null;
+        let spk: any = null;
+        if (it.nomorSPK) {
+          spk = await one<any>("SELECT * FROM spks WHERE nomorSPK = ? AND isDeleted = 0 AND isClosed = 0 AND statusSPK <> 'NON AKTIF'", [String(it.nomorSPK).trim()], c);
+          if (!spk) throw Object.assign(new Error(`SPK ${it.nomorSPK} tidak ada / tidak aktif`), { status: 400 });
+        } else spk = await pickSpk(branchId, um?.id ?? null);
+        if (!spk) throw Object.assign(new Error('Belum ada SPK aktif untuk menampung unit ini'), { status: 400 });
+        if (!branchId) {
+          // SPK dengan satu bengkel ditugaskan → langsung ke bengkel itu agar Admin Cabang bisa melengkapi
+          const pool = await query<any>('SELECT branchId FROM spk_branches WHERE spkId = ?', [spk.id], c);
+          if (pool.length === 1) branchId = pool[0].branchId;
+        }
+        const bf = await branchFields(branchId, c);
+        const noMesin = String(it.noMesin || '').toUpperCase().replace(/\s/g, '');
+        const missing = [!noMesin && 'No. Mesin', !um && 'Unit Mekaar'].filter(Boolean).join(', ');
+        const unitId = uuid();
+        const cnt = await one<any>('SELECT COUNT(*) n FROM units WHERE spkId = ?', [spk.id], c);
+        const unit: any = {
+          id: unitId, spkId: spk.id, nomorSPK: spk.nomorSPK, no: Number(cnt?.n || 0) + 1, stnkNoPolisi: plate, noMesin, noRangka: '',
+          ...bf, region: um?.region || null, area: um?.area || null,
+          unitMekaar: um?.unitMekaarName ?? null, unitMekaarId: um?.id ?? null, cabangPNM: um?.cabangPNM || null,
+          picMekaar: um?.picMekaar || null, contactPerson: um?.contactPerson || null, status: 'BELUM SERVIS', isAdditional: true,
+          keterangan: 'SPK Tambahan (dari Update Massal)', updatedBy: u.uid, updatedByName: u.displayName, createdAt: t, updatedAt: t,
+        };
+        await insert('units', unit, c);
+        await insert('unit_requests', {
+          id: uuid(), unitId, spkId: spk.id, nomorSPK: spk.nomorSPK, stnkNoPolisi: plate, noMesin, unitMekaarId: um?.id ?? null,
+          unitMekaar: um?.unitMekaarName ?? null, cabangPNM: um?.cabangPNM || null, reason: 'SPK Tambahan (Update Massal)',
+          notes: missing ? `Perlu dilengkapi Admin Cabang: ${missing}` : null,
+          branchId: bf.branchId, branchName: bf.branchName, requestStatus: 'PENDING',
+          requestedBy: u.uid, requestedByName: u.displayName, createdAt: t, updatedAt: t,
+        }, c);
+        const st = String(it.status || '').toUpperCase();
+        if (st && st !== 'BELUM SERVIS') {
+          await applyStatus(unit, { ...it, status: st as UnitStatus, alasanKendala: it.alasanKendala || (st === 'TIDAK DAPAT DISERVIS' ? 'Lainnya' : undefined) }, u, c);
+        }
+        spkIds.add(spk.id);
+        created.push({ plate, branchId: bf.branchId, branchName: bf.branchName, nomorSPK: spk.nomorSPK });
+      });
+      result.created++;
+    } catch (e: any) {
+      if (e?.code === 'ER_DUP_ENTRY') fail('Sudah ada di SPK tujuan');
+      else if (e?.status) fail(e.message);
+      else throw e;
+    }
+  }
+  for (const id of spkIds) await recalcSPK(id);
+  if (created.length) {
+    await logActivity(u, 'BULK_NEW_UNIT', 'units', null, `Update Massal: ${created.length} kendaraan baru (SPK Tambahan) didaftarkan`);
+    // Satu notifikasi per cabang agar Admin Cabang melengkapi & memverifikasi
+    const byBranch = new Map<string, typeof created>();
+    created.forEach((x) => byBranch.set(x.branchId || '', [...(byBranch.get(x.branchId || '') || []), x]));
+    for (const [bid, list] of byBranch) {
+      await notify({
+        type: 'VEHICLE_DATA_CHANGED',
+        title: 'Kendaraan baru (SPK Tambahan) perlu diverifikasi',
+        message: `${list.length} kendaraan dari Update Massal oleh ${u.displayName}: ${list.slice(0, 5).map((x) => x.plate).join(', ')}${list.length > 5 ? ', …' : ''}. Lengkapi data & verifikasi.`,
+        targetRoles: ['SUPER_ADMIN', 'ADMIN_HO', 'ADMIN', 'ADMIN_CABANG'],
+        targetBranchId: bid || null, targetBranchName: list[0].branchName, targetMenu: 'requests',
+      });
+    }
+  }
   await bumpVersion();
   res.json(result);
 });
