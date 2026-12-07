@@ -10,7 +10,7 @@ r.use(authenticate);
 const HO = requireRoles('SUPER_ADMIN', 'ADMIN_HO');
 
 /** Factory CRUD sederhana untuk tabel master. */
-function crud(path: string, table: string, fields: string[], label: string, nameField: string, required: string[]) {
+function crud(path: string, table: string, fields: string[], label: string, nameField: string, required: string[], bulkFields: string[]) {
   r.post(`/${path}`, HO, async (req: AuthedRequest, res) => {
     const data = pick<any>(req.body, fields);
     for (const f of required) if (!String(data[f] ?? '').trim()) return res.status(400).json({ error: `${f} wajib diisi.` });
@@ -67,11 +67,63 @@ function crud(path: string, table: string, fields: string[], label: string, name
     await bumpVersion();
     res.json({ ok: true });
   });
+
+  /** Ambil daftar id dari body (maks. 1000) */
+  const idsOf = (body: any): string[] =>
+    Array.isArray(body?.ids) ? [...new Set(body.ids.map((x: any) => String(x)).filter(Boolean))].slice(0, 1000) as string[] : [];
+
+  // Bulk edit: hanya kolom yang tidak unik (nama/kode tetap diubah satu per satu)
+  r.post(`/${path}/bulk-update`, HO, async (req: AuthedRequest, res) => {
+    const ids = idsOf(req.body);
+    if (!ids.length) return res.status(400).json({ error: 'Pilih minimal satu data.' });
+    const data = pick<any>(req.body?.data, [...bulkFields, 'isActive']);
+    if (!Object.keys(data).length) return res.status(400).json({ error: 'Tidak ada kolom yang diubah.' });
+    for (const k of Object.keys(data)) if (typeof data[k] === 'string') data[k] = data[k].trim() || null;
+    const ph = ids.map(() => '?').join(',');
+    const rows = await query<any>(`SELECT id, ${nameField} FROM ${table} WHERE id IN (${ph})`, ids);
+    if (!rows.length) return res.status(404).json({ error: `${label} tidak ditemukan.` });
+    const sets = Object.keys(data).map((k) => `\`${k}\` = ?`).join(', ');
+    await exec(`UPDATE ${table} SET ${sets}, updatedAt = ? WHERE id IN (${rows.map(() => '?').join(',')})`,
+      [...Object.values(data), now(), ...rows.map((x) => x.id)]);
+    const fieldsTxt = Object.keys(data).join(', ');
+    await logActivity(req.user!, 'BULK_UPDATE', table, null,
+      `Edit massal ${rows.length} ${label} (${fieldsTxt}): ${rows.slice(0, 20).map((x) => x[nameField]).join(', ')}${rows.length > 20 ? ', …' : ''}`, null, { ids: rows.map((x) => x.id), data });
+    await bumpVersion();
+    res.json({ ok: true, updated: rows.length });
+  });
+
+  // Bulk delete: data yang masih dipakai dilewati, sisanya dihapus
+  r.post(`/${path}/bulk-delete`, HO, async (req: AuthedRequest, res) => {
+    const ids = idsOf(req.body);
+    if (!ids.length) return res.status(400).json({ error: 'Pilih minimal satu data.' });
+    const ph = ids.map(() => '?').join(',');
+    const rows = await query<any>(`SELECT * FROM ${table} WHERE id IN (${ph})`, ids);
+    const skipped: { name: string; reason: string }[] = [];
+    let deletable = rows;
+    if (table === 'master_branches') {
+      const used = await query<any>(`SELECT branchId, COUNT(*) c FROM units WHERE isDeleted = 0 AND branchId IN (${ph}) GROUP BY branchId`, ids);
+      const usedMap = new Map(used.map((u) => [u.branchId, Number(u.c)]));
+      deletable = rows.filter((x) => {
+        const c = usedMap.get(x.id);
+        if (c) skipped.push({ name: x[nameField], reason: `masih memiliki ${c} unit` });
+        return !c;
+      });
+    }
+    if (deletable.length) {
+      await exec(`DELETE FROM ${table} WHERE id IN (${deletable.map(() => '?').join(',')})`, deletable.map((x) => x.id));
+      await logActivity(req.user!, 'BULK_DELETE', table, null,
+        `Hapus massal ${deletable.length} ${label}: ${deletable.slice(0, 20).map((x) => x[nameField]).join(', ')}${deletable.length > 20 ? ', …' : ''}`, { rows: deletable }, null);
+      await bumpVersion();
+    }
+    res.json({ ok: true, deleted: deletable.length, skipped });
+  });
 }
 
-crud('branches', 'master_branches', ['branchCode', 'branchName', 'region', 'area', 'address', 'picName', 'picPhone'], 'Cabang Bengkel', 'branchName', ['branchCode', 'branchName']);
-crud('cabang-pnm', 'master_cabang_pnm', ['cabangPNM', 'notes'], 'Cabang PNM', 'cabangPNM', ['cabangPNM']);
-crud('unit-mekaar', 'master_unit_mekaar', ['unitMekaarName', 'cabangPNM', 'area', 'region', 'picMekaar', 'contactPerson'], 'Unit Mekaar', 'unitMekaarName', ['unitMekaarName']);
+crud('branches', 'master_branches', ['branchCode', 'branchName', 'region', 'area', 'address', 'picName', 'picPhone'], 'Cabang Bengkel', 'branchName', ['branchCode', 'branchName'],
+  ['region', 'area', 'address', 'picName', 'picPhone']);
+crud('cabang-pnm', 'master_cabang_pnm', ['cabangPNM', 'notes'], 'Cabang PNM', 'cabangPNM', ['cabangPNM'], ['notes']);
+crud('unit-mekaar', 'master_unit_mekaar', ['unitMekaarName', 'cabangPNM', 'area', 'region', 'picMekaar', 'contactPerson'], 'Unit Mekaar', 'unitMekaarName', ['unitMekaarName'],
+  ['cabangPNM', 'area', 'region', 'picMekaar', 'contactPerson']);
 
 // ---------- MANAJEMEN PENGGUNA ----------
 const userFields = ['displayName', 'email', 'role', 'branchId', 'phone'];

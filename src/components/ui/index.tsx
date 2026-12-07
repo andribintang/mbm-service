@@ -268,7 +268,8 @@ export function DataTable<T>({
           <thead className="bg-slate-50/80">
             <tr>
               {selectable && (
-                <th className="th w-8"><input type="checkbox" checked={!!allSelected} onChange={toggleAll} /></th>
+                <th className="th w-8"><input type="checkbox" aria-label="Pilih semua" className="h-4 w-4 cursor-pointer accent-brand-600 align-middle" checked={!!allSelected}
+                  ref={(el) => { if (el) el.indeterminate = !allSelected && filtered.some((r) => selected?.has(rowKey(r))); }} onChange={toggleAll} /></th>
               )}
               {columns.map((c) => (
                 <th key={c.key} className={cls('th', c.className)}>
@@ -289,7 +290,7 @@ export function DataTable<T>({
                 <tr key={k} className={cls('transition-colors hover:bg-slate-50/80', onRowClick && 'cursor-pointer', selected?.has(k) && 'bg-brand-50/60')} onClick={() => onRowClick?.(r)}>
                   {selectable && (
                     <td className="td" onClick={(e) => e.stopPropagation()}>
-                      <input type="checkbox" checked={!!selected?.has(k)} onChange={() => {
+                      <input type="checkbox" aria-label="Pilih baris" className="h-4 w-4 cursor-pointer accent-brand-600 align-middle" checked={!!selected?.has(k)} onChange={() => {
                         const s = new Set(selected);
                         s.has(k) ? s.delete(k) : s.add(k);
                         onSelectedChange?.(s);
