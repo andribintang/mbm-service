@@ -1,81 +1,16 @@
 import { useEffect, useMemo, useState, type ReactNode } from 'react';
-import { AlertTriangle, CheckCircle2, Layers, Pencil, Plus, Power, PowerOff, Trash2, X, Car } from 'lucide-react';
+import { AlertTriangle, CheckCircle2, Layers, Pencil, Plus, Power, PowerOff, Trash2, Car } from 'lucide-react';
 import { useApp, isHORole } from '../../lib/store';
 import { api } from '../../lib/api';
 import { cls, exportRows, todayYMD } from '../../lib/utils';
 import type { Unit } from '../../types';
-import { ConfirmModal, DataTable, Field, Modal, PageHeader, Tabs, type Column } from '../ui';
+import { ActiveBadge, BulkBar, BulkBtn, ConfirmModal, CountPill, DataTable, Field, IconBtn, Modal, NameCell, NamePreview, PageHeader, StackCell, StatTiles, Tabs, type Column, type StatTileDef } from '../ui';
 import { UnitTable } from '../units';
 
 interface FieldDef { key: string; label: string; required?: boolean; list?: string; wide?: boolean }
-interface Stat { label: string; value: ReactNode; icon: ReactNode; tone: string }
 interface FilterDef<T> { label: string; allLabel: string; options: string[]; match: (r: T, v: string) => boolean }
 
 type StatusTab = 'all' | 'active' | 'inactive';
-
-const AVATAR_TONES = [
-  'from-rose-500 to-red-600', 'from-sky-500 to-blue-600', 'from-emerald-500 to-teal-600', 'from-amber-500 to-orange-600',
-  'from-violet-500 to-purple-600', 'from-fuchsia-500 to-pink-600', 'from-cyan-500 to-sky-600', 'from-lime-500 to-green-600',
-];
-const toneOf = (s: string) => AVATAR_TONES[[...s].reduce((a, c) => a + c.charCodeAt(0), 0) % AVATAR_TONES.length];
-const initials = (s: string) =>
-  s.replace(/[^A-Za-z0-9 ]/g, ' ').split(/\s+/).filter((w) => w && !/^(m|pnm|unit|cabang|bengkel|ahass)$/i.test(w)).slice(0, 2).map((w) => w[0]).join('').toUpperCase()
-  || s.slice(0, 2).toUpperCase();
-
-/** Sel utama: avatar inisial + nama tebal + teks kecil di bawahnya (gaya tabel ringkas v1.1). */
-export function NameCell({ name, sub }: { name: string; sub?: ReactNode }) {
-  return (
-    <div className="flex min-w-0 items-center gap-3">
-      <div className={cls('flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-gradient-to-br text-[11px] font-extrabold text-white shadow-sm ring-1 ring-black/5', toneOf(name))}>
-        {initials(name)}
-      </div>
-      <div className="min-w-0 leading-tight">
-        <div className="max-w-[260px] truncate font-bold text-slate-900" title={name}>{name}</div>
-        {sub && <div className="max-w-[260px] truncate text-[11px] text-slate-500">{sub}</div>}
-      </div>
-    </div>
-  );
-}
-
-/** Dua baris teks ringkas: utama + keterangan kecil. */
-export function StackCell({ top, bottom, max = 'max-w-[200px]' }: { top?: ReactNode; bottom?: ReactNode; max?: string }) {
-  return (
-    <div className={cls('leading-tight', max)}>
-      <div className="truncate text-sm text-slate-700">{top || <span className="text-slate-300">-</span>}</div>
-      {bottom && <div className="truncate text-[11px] text-slate-500">{bottom}</div>}
-    </div>
-  );
-}
-
-export function CountPill({ n, tone = 'slate' }: { n: number; tone?: 'slate' | 'sky' | 'violet' }) {
-  const t = { slate: 'bg-slate-100 text-slate-700', sky: 'bg-sky-50 text-sky-700 ring-sky-200', violet: 'bg-violet-50 text-violet-700 ring-violet-200' }[tone];
-  return <span className={cls('inline-flex min-w-[2rem] justify-center rounded-full px-2 py-0.5 text-xs font-bold tabular-nums ring-1 ring-inset ring-transparent', n ? t : 'bg-slate-50 text-slate-300')}>{n.toLocaleString('id-ID')}</span>;
-}
-
-function ActiveBadge({ active }: { active: boolean }) {
-  return (
-    <span className={cls('inline-flex items-center gap-1.5 whitespace-nowrap rounded-full px-2 py-0.5 text-[11px] font-bold ring-1 ring-inset',
-      active ? 'bg-emerald-50 text-emerald-700 ring-emerald-200' : 'bg-slate-100 text-slate-500 ring-slate-200')}>
-      <span className={cls('h-1.5 w-1.5 rounded-full', active ? 'bg-emerald-500' : 'bg-slate-400')} />
-      {active ? 'Aktif' : 'Nonaktif'}
-    </span>
-  );
-}
-
-function IconBtn({ title, onClick, children, tone = 'slate' }: { title: string; onClick: () => void; children: ReactNode; tone?: 'slate' | 'rose' | 'sky' | 'emerald' }) {
-  const t = {
-    slate: 'text-slate-500 hover:bg-slate-100 hover:text-slate-800',
-    rose: 'text-rose-500 hover:bg-rose-50 hover:text-rose-700',
-    sky: 'text-sky-600 hover:bg-sky-50 hover:text-sky-800',
-    emerald: 'text-emerald-600 hover:bg-emerald-50 hover:text-emerald-800',
-  }[tone];
-  return (
-    <button type="button" title={title} aria-label={title} onClick={onClick}
-      className={cls('inline-flex h-8 w-8 items-center justify-center rounded-lg border border-slate-200 bg-white shadow-sm transition', t)}>
-      {children}
-    </button>
-  );
-}
 
 function MasterCrud<T extends { id: string; isActive: boolean }>({
   title, subtitle, rows, endpoint, entity, fields, bulkFields, columns, nameOf, extraActions, readOnly, stats, filter,
@@ -83,7 +18,7 @@ function MasterCrud<T extends { id: string; isActive: boolean }>({
 }: {
   title: string; subtitle: string; rows: T[]; endpoint: string; entity: string; fields: FieldDef[]; bulkFields: FieldDef[];
   columns: Column<T>[]; nameOf: (r: T) => string; extraActions?: (r: T) => ReactNode; readOnly?: boolean;
-  stats?: Stat[]; filter?: FilterDef<T>; searchPlaceholder?: string;
+  stats?: StatTileDef[]; filter?: FilterDef<T>; searchPlaceholder?: string;
   /** Alasan data tidak bisa dihapus (mis. masih punya unit). Ditampilkan di konfirmasi hapus. */
   deleteBlocked?: (r: T) => string | null;
 }) {
@@ -155,19 +90,7 @@ function MasterCrud<T extends { id: string; isActive: boolean }>({
       <PageHeader title={title} subtitle={subtitle}
         actions={!readOnly && <button className="btn-primary" onClick={() => { setErrors({}); setForm({}); }}><Plus size={16} />Tambah {entity}</button>} />
 
-      {stats && (
-        <div className="mb-4 grid grid-cols-2 gap-3 lg:grid-cols-4">
-          {stats.map((s) => (
-            <div key={s.label} className="card flex items-center gap-3 p-3.5">
-              <div className={cls('flex h-10 w-10 shrink-0 items-center justify-center rounded-xl', s.tone)}>{s.icon}</div>
-              <div className="min-w-0">
-                <div className="truncate text-[11px] font-bold uppercase tracking-wider text-slate-500">{s.label}</div>
-                <div className="text-xl font-extrabold tracking-tight text-slate-900 tabular-nums">{s.value}</div>
-              </div>
-            </div>
-          ))}
-        </div>
-      )}
+      {stats && <StatTiles stats={stats} />}
 
       <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
         <Tabs<StatusTab> value={tab} onChange={setTab} tabs={[
@@ -193,18 +116,13 @@ function MasterCrud<T extends { id: string; isActive: boolean }>({
         })), `${endpoint}-${todayYMD()}`, f)} />
 
       {/* Bilah aksi massal */}
-      {selected.size > 0 && !readOnly && (
-        <div className="animate-in fixed inset-x-0 bottom-4 z-30 flex justify-center px-3 lg:left-64">
-          <div className="flex max-w-full flex-wrap items-center gap-1.5 rounded-2xl bg-ink-900 p-1.5 pl-4 text-sm text-white shadow-2xl ring-1 ring-white/10">
-            <span className="mr-1 font-semibold tabular-nums">{selected.size} dipilih</span>
-            <span className="mx-1 hidden h-5 w-px bg-white/15 sm:block" />
-            <button className="inline-flex h-9 items-center gap-1.5 rounded-xl px-3 font-semibold hover:bg-white/10" onClick={() => setBulk('edit')}><Pencil size={15} />Edit Massal</button>
-            <button className="inline-flex h-9 items-center gap-1.5 rounded-xl px-3 font-semibold hover:bg-white/10" onClick={() => bulkStatus(true)}><Power size={15} />Aktifkan</button>
-            <button className="inline-flex h-9 items-center gap-1.5 rounded-xl px-3 font-semibold hover:bg-white/10" onClick={() => bulkStatus(false)}><PowerOff size={15} />Nonaktifkan</button>
-            <button className="inline-flex h-9 items-center gap-1.5 rounded-xl bg-rose-600 px-3 font-semibold hover:bg-rose-500" onClick={() => setBulk('delete')}><Trash2 size={15} />Hapus</button>
-            <button title="Batalkan pilihan" className="inline-flex h-9 w-9 items-center justify-center rounded-xl text-white/70 hover:bg-white/10 hover:text-white" onClick={() => setSelected(new Set())}><X size={16} /></button>
-          </div>
-        </div>
+      {!readOnly && (
+        <BulkBar count={selected.size} onClear={() => setSelected(new Set())}>
+          <BulkBtn onClick={() => setBulk('edit')}><Pencil size={15} />Edit Massal</BulkBtn>
+          <BulkBtn onClick={() => bulkStatus(true)}><Power size={15} />Aktifkan</BulkBtn>
+          <BulkBtn onClick={() => bulkStatus(false)}><PowerOff size={15} />Nonaktifkan</BulkBtn>
+          <BulkBtn danger onClick={() => setBulk('delete')}><Trash2 size={15} />Hapus</BulkBtn>
+        </BulkBar>
       )}
 
       {form && (
@@ -238,15 +156,6 @@ function MasterCrud<T extends { id: string; isActive: boolean }>({
       )}
       {/* Datalist dipakai form tunggal & edit massal */}
       <datalist id="dl-pnm">{data.cabangPnm.map((c) => <option key={c.id} value={c.cabangPNM} />)}</datalist>
-    </div>
-  );
-}
-
-function NamePreview<T extends { id: string }>({ rows, nameOf, max = 8 }: { rows: T[]; nameOf: (r: T) => string; max?: number }) {
-  return (
-    <div className="flex flex-wrap gap-1">
-      {rows.slice(0, max).map((r) => <span key={r.id} className="chip bg-slate-100 font-semibold text-slate-700">{nameOf(r)}</span>)}
-      {rows.length > max && <span className="chip bg-slate-50 text-slate-500">+{rows.length - max} lainnya</span>}
     </div>
   );
 }

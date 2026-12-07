@@ -211,7 +211,22 @@ gunzip -c /var/backups/mbm-service/mbm_YYYY-MM-DD_HHMM.sql.gz | mysql -u mbm_use
 bash /var/www/mbm-service/deploy/update.sh
 ```
 
-Skrip ini: `git pull` → `npm ci` → `npm run build` → migrasi (aman diulang) → `pm2 reload`.
+Skrip ini: `git pull` → `npm ci` → `npm run build` → migrasi (aman diulang) → `pm2 reload` → cek `/api/health`. Jika build/migrasi/health check gagal, kode otomatis dikembalikan ke versi sebelumnya.
+
+### Deploy otomatis (disarankan)
+
+Pasang sekali di VPS:
+
+```bash
+cd /var/www/mbm-service && git pull --ff-only && bash deploy/setup-autodeploy.sh
+```
+
+Timer systemd `mbm-autodeploy.timer` mengecek GitHub `main` tiap menit. Bila ada commit baru, `deploy/update.sh` dijalankan otomatis (±1–3 menit setelah merge). Tidak perlu SSH key atau secret di GitHub.
+
+- Log: `tail -f /var/log/mbm-autodeploy.log`
+- Status: `systemctl list-timers mbm-autodeploy.timer`
+- Matikan: `systemctl disable --now mbm-autodeploy.timer`
+- Commit yang gagal di-deploy tidak dicoba ulang terus-menerus; versi lama tetap berjalan sampai ada commit baru.
 
 ## Troubleshooting
 
