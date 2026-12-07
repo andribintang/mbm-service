@@ -2,7 +2,7 @@ import { Router } from 'express';
 import { query, one, insert, update, exec, mapRow, uuid, now, bumpVersion, pick, withTx, type Conn } from '../db';
 import { authenticate, requireRoles, isHO, canAccessBranch, type AuthedRequest } from '../auth';
 import { ensureCabangPNM, ensureUnitMekaar } from '../masterMatch';
-import { logActivity, notify, recalcSPK, normalizeDate, formatPlate } from '../services';
+import { logActivity, notify, recalcSPK, normalizeDate, formatPlate, addMonthsYMD } from '../services';
 import type { User, UnitStatus } from '../../src/types';
 import extras from './extras';
 
@@ -95,13 +95,58 @@ async function applyStatus(
   return action;
 }
 
+/** Bengkel boleh mengakses unit miliknya, atau unit tanpa cabang di SPK yang ditugaskan ke bengkelnya. */
+async function canAccessUnit(u: User, unit: any, conn?: Conn) {
+  if (canAccessBranch(u, unit.branchId)) return true;
+  if (unit.branchId || !u.branchId) return false;
+  return !!(await one('SELECT 1 AS ok FROM spk_branches WHERE spkId = ? AND branchId = ?', [unit.spkId, u.branchId], conn));
+}
+
+/**
+ * Bengkel pertama yang menservis unit tanpa cabang menjadi pemiliknya (atomik: kalah cepat = ditolak).
+ * Mengembalikan unit dengan data cabang terbaru.
+ */
+async function claimUnit(unit: any, u: User, conn: Conn) {
+  if (unit.branchId || isHO(u) || !u.branchId) return unit;
+  const bf = await branchFields(u.branchId, conn);
+  const r = await exec('UPDATE units SET branchId = ?, branchName = ?, bengkel = ?, assignmentStatus = ? WHERE id = ? AND branchId IS NULL',
+    [bf.branchId, bf.branchName, bf.bengkel, bf.assignmentStatus, unit.id], conn);
+  const fresh = await getUnit(unit.id, conn);
+  if (!r.affectedRows && fresh?.branchId !== u.branchId) {
+    throw Object.assign(new Error(`Unit ${unit.stnkNoPolisi} sudah dikerjakan ${fresh?.branchName || 'bengkel lain'}.`), { status: 409 });
+  }
+  return fresh;
+}
+
+/** Simpan daftar bengkel yang ditugaskan ke SPK (replace = ganti total, selain itu ditambahkan). */
+async function setSpkBranches(spkId: string, ids: unknown, replace: boolean, conn?: Conn) {
+  if (!Array.isArray(ids)) return;
+  const list = [...new Set(ids.map(String).filter(Boolean))];
+  const valid = list.length ? (await query<any>('SELECT id FROM master_branches WHERE id IN (?)', [list], conn)).map((b) => b.id) : [];
+  if (replace) await exec('DELETE FROM spk_branches WHERE spkId = ?', [spkId], conn);
+  const t = now();
+  for (const b of valid) await exec('INSERT IGNORE INTO spk_branches (spkId, branchId, createdAt) VALUES (?, ?, ?)', [spkId, b, t], conn);
+}
+
+/** Bengkel yang terakhir menservis kendaraan ini (cocok nopol atau no. mesin) di SPK lain. */
+async function previousBranch(plate: string, noMesin: string, spkId: string, conn?: Conn) {
+  const row = await one<any>(
+    `SELECT branchId FROM units WHERE branchId IS NOT NULL AND status = 'SUDAH SERVIS' AND spkId <> ?
+       AND (REPLACE(stnkNoPolisi, ' ', '') = ? OR (? <> '' AND noMesin = ?))
+     ORDER BY COALESCE(serviceCompletedAt, updatedAt) DESC LIMIT 1`,
+    [spkId, plate.replace(/\s/g, ''), noMesin, noMesin], conn);
+  return row?.branchId as string | undefined;
+}
+
 function httpErr(res: any, e: any) {
   if (e?.status) return res.status(e.status).json({ error: e.message });
   throw e;
 }
 
 // ---------- SPK ----------
-const SPK_FIELDS = ['nomorSPK', 'tanggalSPK', 'tanggalKunjungan', 'masaBerlaku', 'region', 'area', 'branchId', 'picBengkel'];
+const SPK_FIELDS = ['nomorSPK', 'tanggalSPK', 'tanggalKunjungan', 'masaBerlaku', 'branchId', 'picBengkel'];
+/** Masa berlaku dalam bulan (1–6) atau null. */
+const bulanOf = (v: unknown) => { const n = Math.round(Number(v)); return n >= 1 && n <= 6 ? n : null; };
 
 r.post('/spks', HO, async (req: AuthedRequest, res) => {
   const d = pick<any>(req.body, SPK_FIELDS);
@@ -116,6 +161,8 @@ r.post('/spks', HO, async (req: AuthedRequest, res) => {
     tanggalKunjungan: normalizeDate(d.tanggalKunjungan) || null, branchId: b.branchId, branchName: b.branchName, bengkel: b.bengkel,
     assignedBranches: b.branchId ? [b.branchId] : [], createdAt: t, updatedAt: t,
   });
+  await setSpkBranches(id, req.body?.branchIds, true);
+  await recalcSPK(id);
   await logActivity(req.user!, 'CREATE_SPK', 'spks', id, `Membuat SPK ${d.nomorSPK}`);
   await bumpVersion();
   res.json(mapRow(await one('SELECT * FROM spks WHERE id = ?', [id])));
@@ -132,9 +179,26 @@ r.put('/spks/:id', HO, async (req: AuthedRequest, res) => {
     Object.assign(d, { branchId: b.branchId, branchName: b.branchName, bengkel: b.bengkel });
   }
   await update('spks', 'id', id, { ...d, updatedAt: now() });
+  if (Array.isArray(req.body?.branchIds)) { await setSpkBranches(id, req.body.branchIds, true); await recalcSPK(id); }
   await logActivity(req.user!, 'UPDATE_SPK', 'spks', id, `Mengubah SPK ${before.nomorSPK}`, before, d);
   await bumpVersion();
   res.json({ ok: true });
+});
+
+r.post('/spks/:id/extend', HO, async (req: AuthedRequest, res) => {
+  const id = String(req.params.id);
+  const spk = await one<any>('SELECT * FROM spks WHERE id = ? AND isDeleted = 0', [id]);
+  if (!spk) return res.status(404).json({ error: 'SPK tidak ditemukan.' });
+  const bulan = bulanOf(req.body?.months);
+  if (!bulan) return res.status(400).json({ error: 'Pilih perpanjangan 1–6 bulan.' });
+  const base = spk.masaBerlaku || spk.tanggalSPK;
+  if (!base) return res.status(400).json({ error: 'Isi Tanggal SPK terlebih dahulu.' });
+  const masaBerlaku = addMonthsYMD(base, bulan);
+  await update('spks', 'id', id, { masaBerlaku, updatedAt: now() });
+  await logActivity(req.user!, 'EXTEND_SPK', 'spks', id, `Memperpanjang SPK ${spk.nomorSPK} ${bulan} bulan: ${spk.masaBerlaku || '-'} → ${masaBerlaku}`,
+    { masaBerlaku: spk.masaBerlaku }, { masaBerlaku });
+  await bumpVersion();
+  res.json({ ok: true, masaBerlaku });
 });
 
 r.post('/spks/:id/status', HO, async (req: AuthedRequest, res) => {
@@ -243,7 +307,7 @@ r.post('/units/:id/status', async (req: AuthedRequest, res) => {
   const u = req.user!;
   const unit = await getUnit(String(req.params.id));
   if (!unit) return res.status(404).json({ error: 'Unit tidak ditemukan.' });
-  if (!canAccessBranch(u, unit.branchId)) return res.status(403).json({ error: 'Unit bukan milik cabang Anda.' });
+  if (!(await canAccessUnit(u, unit))) return res.status(403).json({ error: unit.branchId ? `Unit sudah dikerjakan ${unit.branchName || 'bengkel lain'}.` : 'Unit bukan milik cabang Anda.' });
   const spk = await one<any>('SELECT * FROM spks WHERE id = ?', [unit.spkId]);
   if (spk && (spk.isClosed || spk.statusSPK === 'NON AKTIF') && !isHO(u)) {
     return res.status(400).json({ error: `SPK ${spk.nomorSPK} sudah ${spk.statusSPK}. Hubungi Admin HO.` });
@@ -259,7 +323,10 @@ r.post('/units/:id/status', async (req: AuthedRequest, res) => {
   let action: string;
   try {
     action = await withTx(async (c) => {
-      const a = await applyStatus(unit, p, u, c);
+      // Servis pertama oleh bengkel = unit menjadi milik bengkel tersebut
+      const owned = p.status && p.status !== 'BELUM SERVIS' ? await claimUnit(unit, u, c) : unit;
+      Object.assign(unit, { branchId: owned.branchId, branchName: owned.branchName });
+      const a = await applyStatus(owned, p, u, c);
       await recalcSPK(unit.spkId, c);
       return a;
     });
@@ -308,7 +375,7 @@ r.post('/units/:id/move', async (req: AuthedRequest, res) => {
   const u = req.user!;
   const unit = await getUnit(String(req.params.id));
   if (!unit) return res.status(404).json({ error: 'Unit tidak ditemukan.' });
-  if (!canAccessBranch(u, unit.branchId)) return res.status(403).json({ error: 'Unit bukan milik cabang Anda.' });
+  if (!(await canAccessUnit(u, unit))) return res.status(403).json({ error: 'Unit bukan milik cabang Anda.' });
   const target = await one<any>('SELECT * FROM master_unit_mekaar WHERE id = ?', [req.body?.unitMekaarId]);
   if (!target) return res.status(400).json({ error: 'Pilih Unit Mekaar tujuan.' });
   if (!req.body?.reason) return res.status(400).json({ error: 'Alasan pemindahan wajib dipilih.' });
@@ -327,7 +394,7 @@ r.post('/units/bulk-move', ADMINS, async (req: AuthedRequest, res) => {
   await withTx(async (c) => {
     for (const id of ids) {
       const unit = await getUnit(id, c);
-      if (!unit || !canAccessBranch(u, unit.branchId)) continue;
+      if (!unit || !(await canAccessUnit(u, unit, c))) continue;
       await moveUnit(unit, target, req.body.reason, req.body.notes, u, c);
       moved++;
     }
@@ -369,13 +436,14 @@ r.post('/units/bulk-status', ADMINS, async (req: AuthedRequest, res) => {
         if (rows.length > 1) { result.errors.push(`${plate}: ${rows.length} unit cocok di SPK aktif, sertakan No. SPK / No. Mesin`); continue; }
       }
       const label = it.stnkNoPolisi || it.id;
-      if (!unit || !canAccessBranch(u, unit.branchId)) { result.notFound.push(String(label)); continue; }
+      if (!unit || !(await canAccessUnit(u, unit, c))) { result.notFound.push(String(label)); continue; }
       const status = String(it.status || '').toUpperCase().trim();
       const norm: UnitStatus | null =
         status.startsWith('SUDAH') ? 'SUDAH SERVIS' : status.startsWith('BELUM') ? 'BELUM SERVIS'
         : status.includes('TIDAK') || status.includes('GAGAL') || status.includes('KENDALA') ? 'TIDAK DAPAT DISERVIS' : null;
       if (!norm) { result.errors.push(`${label}: status "${it.status}" tidak dikenal`); continue; }
       try {
+        if (norm !== 'BELUM SERVIS') unit = await claimUnit(unit, u, c);
         await applyStatus(unit, { ...it, status: norm, alasanKendala: it.alasanKendala || (norm === 'TIDAK DAPAT DISERVIS' ? 'Lainnya' : undefined) }, u, c);
         spkIds.add(unit.spkId);
         result.updated++;
@@ -437,17 +505,18 @@ r.post('/import', HO, async (req: AuthedRequest, res) => {
   if (!nomorSPK) return res.status(400).json({ error: 'Nomor SPK wajib diisi.' });
   if (!rows.length) return res.status(400).json({ error: 'Tidak ada baris untuk diimpor.' });
 
-  const summary = { nomorSPK, spkCreated: false, inserted: 0, updated: 0, skipped: 0, duplicatesInFile: 0, invalid: 0 };
+  const summary = { nomorSPK, spkCreated: false, mappedPrevious: 0, inserted: 0, updated: 0, skipped: 0, duplicatesInFile: 0, invalid: 0 };
   const t = now();
 
   const spkId = await withTx(async (c) => {
     let spk = await one<any>('SELECT * FROM spks WHERE nomorSPK = ?', [nomorSPK], c);
+    const tglSPK = normalizeDate(spkIn.tanggalSPK) || null;
+    const bulan = bulanOf(spkIn.masaBerlakuBulan);
     const header = {
-      tanggalSPK: normalizeDate(spkIn.tanggalSPK) || null,
-      masaBerlaku: normalizeDate(spkIn.masaBerlaku) || null,
+      tanggalSPK: tglSPK,
+      // Tanggal kedaluwarsa = tanggal SPK + masa berlaku (bulan)
+      masaBerlaku: (bulan && tglSPK ? addMonthsYMD(tglSPK, bulan) : normalizeDate(spkIn.masaBerlaku)) || null,
       tanggalKunjungan: normalizeDate(spkIn.tanggalKunjungan) || null,
-      region: spkIn.region || null,
-      area: spkIn.area || null,
       picBengkel: spkIn.picBengkel || null,
     };
     if (!spk) {
@@ -457,11 +526,14 @@ r.post('/import', HO, async (req: AuthedRequest, res) => {
       summary.spkCreated = true;
     } else {
       const patch: any = { updatedAt: t };
-      for (const [k, v] of Object.entries(header)) if (v) patch[k] = v;
+      // SPK lama: tanggal hanya diisi bila masih kosong (perpanjangan lewat tombol Perpanjang)
+      for (const [k, v] of Object.entries(header)) if (v && (!spk[k] || spk.isDeleted)) patch[k] = v;
       if (spk.isDeleted) Object.assign(patch, { isDeleted: false, deletedAt: null, deletedBy: null, isClosed: false, statusSPK: 'BELUM DIMULAI' });
       await update('spks', 'id', spk.id, patch, c);
     }
 
+    // Bengkel yang ditugaskan: unit tanpa cabang bebas diambil bengkel-bengkel ini
+    await setSpkBranches(spk.id, spkIn.branchIds, false, c);
     const existing = await query<any>('SELECT * FROM units WHERE nomorSPK = ?', [nomorSPK], c);
     const byKey = new Map(existing.map((e) => [`${e.stnkNoPolisi.replace(/\s/g, '')}___${e.noMesin}`, e]));
     const seen = new Set<string>();
@@ -477,6 +549,11 @@ r.post('/import', HO, async (req: AuthedRequest, res) => {
       if (seen.has(key)) { summary.duplicatesInFile++; continue; }
       seen.add(key);
 
+      // Kendaraan yang pernah diservis otomatis ke bengkel sebelumnya
+      if (!raw.branchId) {
+        const prev = await previousBranch(plate, noMesin, spk.id, c);
+        if (prev) { raw.branchId = prev; summary.mappedPrevious++; }
+      }
       if (raw.branchId && !branchCache.has(raw.branchId)) branchCache.set(raw.branchId, await branchFields(raw.branchId, c));
       const bf = raw.branchId ? branchCache.get(raw.branchId) : await branchFields(null);
       // Nama dicocokkan longgar (abaikan spasi/tanda baca) agar tidak terbentuk master dobel
@@ -488,7 +565,6 @@ r.post('/import', HO, async (req: AuthedRequest, res) => {
         noRangka: String(raw.noRangka ?? '').toUpperCase().trim(),
         namaType: raw.namaType || null, tahunPembuatan: raw.tahunPembuatan ? String(raw.tahunPembuatan).slice(0, 10) : null,
         ...bf, picBengkel: raw.picBengkel || null, noTelp: raw.noTelp ? String(raw.noTelp) : null,
-        region: raw.region || spkIn.region || null, area: raw.area || spkIn.area || null,
         unitMekaar: um?.unitMekaarName ?? null, unitMekaarId: um?.id ?? null, cabangPNM: pnm || um?.cabangPNM || null,
         picMekaar: raw.picMekaar || null, contactPerson: raw.contactPerson ? String(raw.contactPerson) : null,
         tglLastService: normalizeDate(raw.tglLastService) || null, alamat: raw.alamat || null,
@@ -499,6 +575,8 @@ r.post('/import', HO, async (req: AuthedRequest, res) => {
       if (ex) {
         if (strategy === 'SKIP' && !ex.isDeleted) { summary.skipped++; continue; }
         if (ex.isDeleted) Object.assign(data, { isDeleted: false, status: 'BELUM SERVIS', tglSvc: '', tanggalKunjungan: '' });
+        // Unit yang sudah punya bengkel (mis. sudah diambil) tidak dikosongkan lagi oleh impor ulang
+        else if (!raw.branchId && ex.branchId) for (const k of ['branchId', 'branchName', 'bengkel', 'assignmentStatus']) delete data[k];
         await update('units', 'id', ex.id, data, c);
         summary.updated++;
       } else {

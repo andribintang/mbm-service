@@ -308,3 +308,13 @@ CREATE TABLE IF NOT EXISTS unit_requests (
   KEY idx_ureq_status (requestStatus),
   KEY idx_ureq_branch (branchId)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- Bengkel yang ditugaskan ke SPK. Unit tanpa cabang (branchId NULL) di SPK ini bebas
+-- dikerjakan bengkel mana pun di daftar; bengkel yang pertama menservis menjadi pemiliknya.
+CREATE TABLE IF NOT EXISTS spk_branches (
+  spkId VARCHAR(36) NOT NULL,
+  branchId VARCHAR(36) NOT NULL,
+  createdAt DATETIME(3) NOT NULL,
+  PRIMARY KEY (spkId, branchId),
+  KEY idx_spk_branches_branch (branchId)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;

@@ -7,6 +7,16 @@ import { KENDALA_OPTIONS, MOVE_UNIT_REASONS, type Unit, type UnitStatus } from '
 import { CopyButton, DataTable, Field, Modal, StatusBadge, type Column } from './ui';
 import { ChecklistPicker, useChecklist } from './checklist';
 
+/** Nama bengkel unit; unit tanpa cabang di SPK yang punya bengkel ditugaskan = "Bebas diambil". */
+function BranchCell({ unit }: { unit: Unit }) {
+  const { data } = useApp();
+  if (unit.branchName) return <>{unit.branchName}</>;
+  const pool = data.spks.find((s) => s.id === unit.spkId)?.poolBranches || [];
+  if (!pool.length) return <span className="text-amber-600">Belum dialokasi</span>;
+  const names = pool.map((id) => data.branches.find((b) => b.id === id)?.branchName).filter(Boolean).join(', ');
+  return <span className="text-brand-700" title={`Bisa dikerjakan: ${names}`}>Bebas diambil</span>;
+}
+
 /** Kolom standar tabel kendaraan: Tgl Servis kosong & Tanggal Kunjungan tampil untuk Gagal Servis. */
 export function unitColumns(opts: { actions?: (u: Unit) => ReactNode; showSPK?: boolean; showBranch?: boolean } = {}): Column<Unit>[] {
   // Tabel ringkas: No. Mesin digabung di bawah No. Polisi; Tipe, No. Rangka & Tahun disembunyikan
@@ -26,7 +36,7 @@ export function unitColumns(opts: { actions?: (u: Unit) => ReactNode; showSPK?: 
     },
   ];
   if (opts.showSPK !== false) cols.push({ key: 'nomorSPK', header: 'No. SPK', render: (u) => <span className="block max-w-[120px] truncate text-xs 2xl:max-w-[260px]" title={u.nomorSPK}>{u.nomorSPK}</span> });
-  if (opts.showBranch !== false) cols.push({ key: 'branchName', header: 'Bengkel', render: (u) => <span className="block max-w-[120px] truncate text-xs" title={u.branchName || ''}>{u.branchName || <span className="text-amber-600">Belum dialokasi</span>}</span> });
+  if (opts.showBranch !== false) cols.push({ key: 'branchName', header: 'Bengkel', render: (u) => <span className="block max-w-[120px] truncate text-xs" title={u.branchName || ''}><BranchCell unit={u} /></span> });
   cols.push(
     {
       key: 'unitMekaar', header: 'Unit Mekaar / PNM',
@@ -157,7 +167,7 @@ export function UnitDetailModal({ unitId, onClose, onAction, extraActions }: {
           <h4 className="mb-2 text-xs font-bold uppercase tracking-wide text-slate-400">Penugasan</h4>
           <dl className="grid grid-cols-[110px_1fr] gap-x-3 gap-y-1.5 text-sm">
             {row('No. SPK', unit.nomorSPK)}
-            {row('Bengkel', unit.branchName || <span className="text-amber-600">Belum dialokasi</span>)}
+            {row('Bengkel', <BranchCell unit={unit} />)}
             {row('Unit Mekaar', unit.unitMekaar)}
             {row('Cabang PNM', unit.cabangPNM)}
             {row('Area / Region', [unit.area, unit.region].filter(Boolean).join(' · '))}

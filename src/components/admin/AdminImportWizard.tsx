@@ -5,7 +5,7 @@ import {
 } from 'lucide-react';
 import { useApp } from '../../lib/store';
 import { api } from '../../lib/api';
-import { cls, exportRows, formatLicensePlate, parseDateToYYYYMMDD, plateKey } from '../../lib/utils';
+import { addMonthsYMD, cls, DEFAULT_MASA_BERLAKU, exportRows, formatLicensePlate, formatLocalDateID, MASA_BERLAKU_OPTIONS, parseDateToYYYYMMDD, plateKey, todayYMD } from '../../lib/utils';
 import { IMPORT_FIELDS } from '../../types';
 import { Field, PageHeader } from '../ui';
 
@@ -47,10 +47,11 @@ export default function AdminImportWizard({ onDone }: { onDone: () => void }) {
   const [showMap, setShowMap] = useState(false);
   const [showInfo, setShowInfo] = useState(false);
   const [templateName, setTemplateName] = useState('');
-  const [spkHeader, setSpkHeader] = useState({ tanggalSPK: '', masaBerlaku: '', tanggalKunjungan: '', region: '', area: '' });
+  const [spkHeader, setSpkHeader] = useState({ tanggalSPK: todayYMD(), masaBerlakuBulan: DEFAULT_MASA_BERLAKU, tanggalKunjungan: '' });
   const [fallbackSpk, setFallbackSpk] = useState('');
   const [picked, setPicked] = useState<Set<string>>(new Set());
   const [alloc, setAlloc] = useState<Record<string, string>>({});
+  const [targets, setTargets] = useState<string[]>([]);
   const [strategy, setStrategy] = useState<'UPDATE' | 'SKIP'>('UPDATE');
   const [results, setResults] = useState<Result[]>([]);
   const [progress, setProgress] = useState('');
@@ -84,7 +85,7 @@ export default function AdminImportWizard({ onDone }: { onDone: () => void }) {
     const hs = (aoa[hr - 1] || []).map((x: any, i: number) => String(x || `Kolom ${i + 1}`).trim());
     const m = smartMap(hs);
     if (!m.stnkNoPolisi) setShowMap(true);
-    setPicked(new Set()); setAlloc({});
+    setPicked(new Set()); setAlloc({}); setTargets([]);
   };
 
   const onFile = async (f: File) => {
@@ -133,25 +134,52 @@ export default function AdminImportWizard({ onDone }: { onDone: () => void }) {
     return { valid, invalid, dup };
   }, [mapped, selected, fallbackSpk]); // eslint-disable-line react-hooks/exhaustive-deps
 
+  // Pemetaan per kolom Bengkel (opsional, hanya bila file punya kolom Bengkel)
+  const NO_BENGKEL = '(tanpa kolom bengkel)';
+  const groupOf = (r: any) => String(r.bengkel || '').trim() || NO_BENGKEL;
   const groups = useMemo(() => {
     const m = new Map<string, number>();
-    validation.valid.forEach((r) => { const k = String(r.bengkel || '(tanpa kolom bengkel)'); m.set(k, (m.get(k) || 0) + 1); });
-    return [...m.entries()];
+    validation.valid.forEach((r) => { const k = groupOf(r); m.set(k, (m.get(k) || 0) + 1); });
+    return [...m.entries()].sort((a, b) => b[1] - a[1]);
   }, [validation.valid]);
-
   const guessBranch = (name: string) => {
     const n = norm(name);
-    if (!n) return '';
+    if (!n || name === NO_BENGKEL) return '';
     return data.branches.find((b) => norm(b.branchName) === n || norm(b.branchCode) === n)?.id
       || data.branches.find((b) => n.includes(norm(b.branchName)) || norm(b.branchName).includes(n))?.id || '';
   };
   const allocOf = (g: string) => (g in alloc ? alloc[g] : guessBranch(g));
+  const toggleTarget = (id: string) => setTargets(targets.includes(id) ? targets.filter((x) => x !== id) : [...targets, id]);
 
-  const finalRows = validation.valid.map((r) => ({ ...r, branchId: allocOf(String(r.bengkel || '(tanpa kolom bengkel)')) || null }));
+  // Kendaraan yang pernah diservis → otomatis ke bengkel yang mengerjakan sebelumnya
+  const history = useMemo(() => {
+    const m = new Map<string, { branchId: string; at: string; spk: string }>();
+    for (const u of data.units) {
+      if (u.status !== 'SUDAH SERVIS' || !u.branchId) continue;
+      const at = u.serviceCompletedAt || u.updatedAt || '';
+      for (const k of [`P:${plateKey(u.stnkNoPolisi)}`, u.noMesin ? `M:${u.noMesin}` : '']) {
+        if (k && (!m.has(k) || m.get(k)!.at < at)) m.set(k, { branchId: u.branchId, at, spk: u.nomorSPK });
+      }
+    }
+    return m;
+  }, [data.units]);
+  const prevBranch = (r: any) => {
+    const h = history.get(`P:${plateKey(r.stnkNoPolisi)}`) || history.get(`M:${String(r.noMesin || '').toUpperCase().trim()}`);
+    return h && h.spk !== r.nomorSPK ? h.branchId : '';
+  };
+
+  const finalRows = validation.valid.map((r) => {
+    const prev = prevBranch(r);
+    const branchId = prev || (mapping.bengkel ? allocOf(groupOf(r)) : '') || null;
+    return { ...r, branchId, viaHistory: !!prev };
+  });
   const existingKeys = useMemo(() => new Set(data.units.map((u) => `${u.nomorSPK}___${plateKey(u.stnkNoPolisi)}___${u.noMesin}`)), [data.units]);
   const isExisting = (r: any) => existingKeys.has(`${r.nomorSPK}___${plateKey(r.stnkNoPolisi)}___${String(r.noMesin || '').toUpperCase().trim()}`);
   const existingCount = finalRows.filter(isExisting).length;
-  const unalloc = finalRows.filter((r) => !r.branchId).length;
+  const viaHistory = finalRows.filter((r) => r.viaHistory).length;
+  const free = finalRows.filter((r) => !r.branchId).length;
+  const unalloc = targets.length ? 0 : free;
+  const masaBerlaku = addMonthsYMD(spkHeader.tanggalSPK, spkHeader.masaBerlakuBulan);
   const bySpk = useMemo(() => {
     const m = new Map<string, any[]>();
     finalRows.forEach((r) => m.set(r.nomorSPK, [...(m.get(r.nomorSPK) || []), r]));
@@ -165,7 +193,7 @@ export default function AdminImportWizard({ onDone }: { onDone: () => void }) {
     for (const [i, [nomorSPK, rows]] of bySpk.entries()) {
       setProgress(`SPK ${i + 1}/${bySpk.length}: ${nomorSPK} (${rows.length} unit)`);
       try {
-        out.push(await api<Result>('/import', { body: { spk: { nomorSPK, ...spkHeader }, rows, duplicateStrategy: strategy } }));
+        out.push(await api<Result>('/import', { body: { spk: { nomorSPK, ...spkHeader, masaBerlaku, branchIds: targets }, rows: rows.map(({ viaHistory: _v, ...x }) => x), duplicateStrategy: strategy } }));
       } catch (e: any) {
         out.push({ nomorSPK, spkCreated: false, inserted: 0, updated: 0, skipped: 0, duplicatesInFile: 0, invalid: 0, error: e.message });
       }
@@ -179,7 +207,7 @@ export default function AdminImportWizard({ onDone }: { onDone: () => void }) {
     [Object.fromEntries(IMPORT_FIELDS.map((f) => [f.label, f.key === 'stnkNoPolisi' ? 'B 1234 ABC' : f.key === 'nomorSPK' ? 'SPK/001/2026' : '']))],
     'template-import-spk',
   );
-  const reset = () => { setStep(0); setWb(null); setResults([]); setMapping({}); setPicked(new Set()); setAlloc({}); setFallbackSpk(''); };
+  const reset = () => { setStep(0); setWb(null); setResults([]); setMapping({}); setPicked(new Set()); setAlloc({}); setTargets([]); setFallbackSpk(''); };
   const mappedCount = Object.values(mapping).filter(Boolean).length;
   const canImport = !!mapping.stnkNoPolisi && finalRows.length > 0;
 
@@ -286,41 +314,67 @@ export default function AdminImportWizard({ onDone }: { onDone: () => void }) {
                   <datalist id="spk-list">{data.spks.map((s) => <option key={s.id} value={s.nomorSPK} />)}</datalist>
                 </Field>
               )}
-              <button className="mt-3 flex items-center gap-1 text-xs font-bold text-brand-700" onClick={() => setShowInfo(!showInfo)}>
-                <ChevronDown size={14} className={cls('transition', showInfo && 'rotate-180')} />Info SPK (tanggal, masa berlaku, region) — opsional
-              </button>
-              {showInfo && (
-                <div className="mt-2 grid gap-3 sm:grid-cols-3">
+              <div className="mt-4 border-t border-slate-100 pt-3">
+                <div className="grid gap-3 sm:grid-cols-3">
                   <Field label="Tanggal SPK"><input type="date" className="input" value={spkHeader.tanggalSPK} onChange={(e) => setSpkHeader({ ...spkHeader, tanggalSPK: e.target.value })} /></Field>
-                  <Field label="Masa Berlaku"><input type="date" className="input" value={spkHeader.masaBerlaku} onChange={(e) => setSpkHeader({ ...spkHeader, masaBerlaku: e.target.value })} /></Field>
-                  <Field label="Rencana Kunjungan"><input type="date" className="input" value={spkHeader.tanggalKunjungan} onChange={(e) => setSpkHeader({ ...spkHeader, tanggalKunjungan: e.target.value })} /></Field>
-                  <Field label="Region"><input className="input" value={spkHeader.region} onChange={(e) => setSpkHeader({ ...spkHeader, region: e.target.value })} /></Field>
-                  <Field label="Area"><input className="input" value={spkHeader.area} onChange={(e) => setSpkHeader({ ...spkHeader, area: e.target.value })} /></Field>
+                  <Field label="Masa Berlaku">
+                    <select className="input" value={spkHeader.masaBerlakuBulan} onChange={(e) => setSpkHeader({ ...spkHeader, masaBerlakuBulan: Number(e.target.value) })}>
+                      {MASA_BERLAKU_OPTIONS.map((n) => <option key={n} value={n}>{n} bulan</option>)}
+                    </select>
+                  </Field>
+                  <Field label="Berlaku s/d"><div className="input flex items-center bg-slate-50 font-semibold">{masaBerlaku ? formatLocalDateID(masaBerlaku) : <span className="text-slate-400">Isi tanggal SPK</span>}</div></Field>
                 </div>
-              )}
+                <p className="mt-1.5 text-[11px] text-slate-500">Tanggal kedaluwarsa dihitung otomatis. SPK yang sudah ada tetap memakai tanggalnya; perpanjang lewat tombol <b>Perpanjang</b> di Master SPK.</p>
+                <button className="mt-2 flex items-center gap-1 text-xs font-bold text-brand-700" onClick={() => setShowInfo(!showInfo)}>
+                  <ChevronDown size={14} className={cls('transition', showInfo && 'rotate-180')} />Rencana kunjungan — opsional
+                </button>
+                {showInfo && (
+                  <div className="mt-2 grid gap-3 sm:grid-cols-3">
+                    <Field label="Rencana Kunjungan"><input type="date" className="input" value={spkHeader.tanggalKunjungan} onChange={(e) => setSpkHeader({ ...spkHeader, tanggalKunjungan: e.target.value })} /></Field>
+                  </div>
+                )}
+              </div>
             </div>
 
             {/* Alokasi cabang */}
             <div className="card p-4">
-              <div className="mb-1 flex items-center justify-between gap-2">
-                <h3 className="font-bold">Cabang bengkel</h3>
-                <select className="input h-9 w-auto text-xs" value="" onChange={(e) => { const v = e.target.value; if (v) setAlloc(Object.fromEntries(groups.map(([g]) => [g, v === '__none' ? '' : v]))); }}>
-                  <option value="">Terapkan ke semua…</option><option value="__none">— Belum dialokasi —</option>
-                  {data.branches.map((b) => <option key={b.id} value={b.id}>{b.branchName}</option>)}
-                </select>
+              <h3 className="font-bold">Bengkel yang ditugaskan</h3>
+              <p className="mb-2 text-xs text-slate-500">
+                Pilih satu atau beberapa bengkel. Semua bengkel terpilih bisa mengerjakan unit SPK ini; <b>bengkel yang pertama menservis menjadi pemilik unit</b> dan unit tidak bisa dikerjakan bengkel lain.
+              </p>
+              <div className="flex max-h-32 flex-wrap gap-1.5 overflow-y-auto">
+                {data.branches.filter((b) => b.isActive !== false).map((b) => {
+                  const on = targets.includes(b.id);
+                  return (
+                    <button key={b.id} type="button" onClick={() => toggleTarget(b.id)}
+                      className={cls('rounded-full border px-3 py-1 text-xs font-semibold transition', on ? 'border-brand-600 bg-brand-700 text-white' : 'border-slate-200 bg-white text-slate-600 hover:border-brand-300')}>
+                      {on && '✓ '}{b.branchName}
+                    </button>
+                  );
+                })}
               </div>
-              <p className="mb-3 text-xs text-slate-500">Dicocokkan otomatis dari kolom Bengkel. Unit tanpa cabang tetap masuk sebagai “belum dialokasi”.</p>
-              <div className="max-h-64 space-y-1.5 overflow-y-auto">
-                {groups.map(([g, n]) => (
-                  <div key={g} className="flex items-center gap-2 rounded-xl border border-slate-200 p-2">
-                    <div className="min-w-0 flex-1 text-sm"><b className="block truncate">{g}</b><span className="text-xs text-slate-500">{n} unit</span></div>
-                    <select className={cls('input h-9 w-48 text-xs', !allocOf(g) && 'border-amber-400 bg-amber-50/50')} value={allocOf(g)} onChange={(e) => setAlloc({ ...alloc, [g]: e.target.value })}>
-                      <option value="">— Belum dialokasi —</option>{data.branches.map((b) => <option key={b.id} value={b.id}>{b.branchName}</option>)}
-                    </select>
+              <div className="mt-3 space-y-1 rounded-xl bg-slate-50 p-3 text-xs text-slate-600">
+                <div><b className="text-emerald-700">{viaHistory.toLocaleString('id-ID')}</b> unit pernah diservis → otomatis ke bengkel yang mengerjakan sebelumnya</div>
+                <div>
+                  <b className={targets.length ? 'text-brand-700' : 'text-amber-600'}>{free.toLocaleString('id-ID')}</b> unit lainnya
+                  {targets.length ? <> bebas diambil oleh {targets.length} bengkel terpilih</> : <> belum punya bengkel — pilih bengkel di atas</>}
+                </div>
+              </div>
+              {mapping.bengkel && (
+                <details className="mt-3">
+                  <summary className="cursor-pointer text-xs font-bold text-brand-700">Tetapkan langsung dari kolom Bengkel ({groups.length} kelompok) — opsional</summary>
+                  <div className="mt-2 max-h-56 space-y-1.5 overflow-y-auto">
+                    {groups.map(([g, n]) => (
+                      <div key={g} className="flex items-center gap-2 rounded-xl border border-slate-200 p-2">
+                        <div className="min-w-0 flex-1 text-sm"><b className="block truncate">{g}</b><span className="text-xs text-slate-500">{n} unit</span></div>
+                        <select className="input h-9 w-48 text-xs" value={allocOf(g)} onChange={(e) => setAlloc({ ...alloc, [g]: e.target.value })}>
+                          <option value="">— Bebas diambil —</option>{data.branches.map((b) => <option key={b.id} value={b.id}>{b.branchName}</option>)}
+                        </select>
+                      </div>
+                    ))}
                   </div>
-                ))}
-                {!groups.length && <p className="py-6 text-center text-sm text-slate-400">Belum ada baris valid.</p>}
-              </div>
+                </details>
+              )}
             </div>
           </div>
 
@@ -330,7 +384,7 @@ export default function AdminImportWizard({ onDone }: { onDone: () => void }) {
               <Stat label="Akan diimpor" value={finalRows.length} color="text-emerald-600" />
               <Stat label="SPK" value={bySpk.length} />
               <Stat label="Sudah ada di sistem" value={existingCount} color="text-sky-600" />
-              <Stat label="Belum dialokasi" value={unalloc} color={unalloc ? 'text-amber-600' : 'text-slate-400'} />
+              <Stat label={targets.length ? 'Bebas diambil' : 'Belum dialokasi'} value={free} color={unalloc ? 'text-amber-600' : 'text-slate-400'} />
               <Stat label="Duplikat di file" value={validation.dup} color={validation.dup ? 'text-amber-600' : 'text-slate-400'} />
               <Stat label="Tanpa nopol / SPK" value={validation.invalid} color={validation.invalid ? 'text-rose-600' : 'text-slate-400'} />
             </div>
@@ -349,7 +403,7 @@ export default function AdminImportWizard({ onDone }: { onDone: () => void }) {
                     <tr key={i} className="border-t border-slate-100">
                       <td className="td">{r.nomorSPK}</td><td className="td font-bold">{r.stnkNoPolisi}</td><td className="td font-mono">{r.noMesin}</td><td className="td font-mono">{r.noRangka}</td>
                       <td className="td">{r.namaType}</td><td className="td">{r.tahunPembuatan}</td>
-                      <td className="td">{data.branches.find((b) => b.id === r.branchId)?.branchName || <span className="text-amber-600">-</span>}</td>
+                      <td className="td">{r.branchId ? <>{data.branches.find((b) => b.id === r.branchId)?.branchName}{r.viaHistory && <span className="ml-1 text-[10px] text-emerald-600">(sebelumnya)</span>}</> : targets.length ? <span className="text-brand-700">Bebas diambil</span> : <span className="text-amber-600">-</span>}</td>
                       <td className="td">{r.unitMekaar}</td>
                       <td className="td">{isExisting(r) ? <span className="chip bg-sky-50 text-sky-700">{strategy === 'UPDATE' ? 'PERBARUI' : 'LEWATI'}</span> : <span className="chip bg-emerald-50 text-emerald-700">BARU</span>}</td>
                     </tr>

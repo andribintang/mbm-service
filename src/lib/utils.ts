@@ -32,6 +32,34 @@ export function formatDateDDMMYYYY(ymd?: string | null) {
   return m ? `${m[3]}/${m[2]}/${m[1]}` : ymd;
 }
 
+/** Tambah n bulan ke YYYY-MM-DD; tanggal dipotong ke akhir bulan (31 Jan + 1 bln = 28/29 Feb). */
+export function addMonthsYMD(ymd: string | null | undefined, n: number) {
+  const m = String(ymd || '').match(/^(\d{4})-(\d{2})-(\d{2})/);
+  if (!m) return '';
+  const idx = Number(m[1]) * 12 + Number(m[2]) - 1 + n;
+  const y = Math.floor(idx / 12), mo = (idx % 12) + 1;
+  const last = new Date(Date.UTC(y, mo, 0)).getUTCDate();
+  return `${y}-${String(mo).padStart(2, '0')}-${String(Math.min(Number(m[3]), last)).padStart(2, '0')}`;
+}
+
+/** Pilihan masa berlaku SPK (bulan). */
+export const MASA_BERLAKU_OPTIONS = [1, 2, 3, 4, 5, 6];
+export const DEFAULT_MASA_BERLAKU = 3;
+
+/** Jumlah bulan bila `end` tepat = `start` + n bulan (1–6), selain itu null. */
+export function masaBerlakuBulan(start?: string | null, end?: string | null) {
+  if (!start || !end) return null;
+  return MASA_BERLAKU_OPTIONS.find((n) => addMonthsYMD(start, n) === end) ?? null;
+}
+
+/** Sisa hari sampai tanggal YYYY-MM-DD (negatif = sudah lewat). */
+export function daysUntil(ymd?: string | null) {
+  if (!ymd) return null;
+  const [y, mo, d] = ymd.slice(0, 10).split('-').map(Number);
+  const t = new Date();
+  return Math.round((Date.UTC(y, mo - 1, d) - Date.UTC(t.getFullYear(), t.getMonth(), t.getDate())) / 86400000);
+}
+
 const BULAN = ['Jan', 'Feb', 'Mar', 'Apr', 'Mei', 'Jun', 'Jul', 'Agu', 'Sep', 'Okt', 'Nov', 'Des'];
 /** YYYY-MM-DD -> "1 Des 2026" (tanpa objek Date agar tidak bergeser timezone) */
 export function formatLocalDateID(ymd?: string | null) {
@@ -143,21 +171,42 @@ export function readFileAsDataURL(file: File): Promise<string> {
 }
 
 /** Kompres foto sebelum dikirim ke server (scan plat). */
-export async function compressImage(file: File, maxW = 1600, quality = 0.85): Promise<string> {
+/** Ukuran byte sebenarnya dari data URL base64 */
+export const dataUrlBytes = (u: string) => Math.ceil(((u.length - u.indexOf(',') - 1) * 3) / 4);
+
+export const MAX_IMAGE_BYTES = 100 * 1024;
+
+/**
+ * Kompres gambar ke JPEG maksimal `maxBytes` (default 100 KB).
+ * Lebar dibatasi `maxW`, lalu kualitas diturunkan bertahap; bila masih terlalu besar,
+ * dimensi diperkecil 15% per langkah sampai ukurannya masuk.
+ */
+export async function compressImage(file: File, maxW = 1600, quality = 0.85, maxBytes = MAX_IMAGE_BYTES): Promise<string> {
   const url = await readFileAsDataURL(file);
-  return new Promise((resolve) => {
-    const img = new Image();
-    img.onload = () => {
-      const scale = Math.min(1, maxW / img.width);
-      const c = document.createElement('canvas');
-      c.width = Math.round(img.width * scale);
-      c.height = Math.round(img.height * scale);
-      c.getContext('2d')!.drawImage(img, 0, 0, c.width, c.height);
-      resolve(c.toDataURL('image/jpeg', quality));
-    };
-    img.onerror = () => resolve(url);
-    img.src = url;
+  const img = await new Promise<HTMLImageElement | null>((resolve) => {
+    const i = new Image();
+    i.onload = () => resolve(i);
+    i.onerror = () => resolve(null);
+    i.src = url;
   });
+  if (!img) return url;
+  const c = document.createElement('canvas');
+  const ctx = c.getContext('2d')!;
+  let w = Math.min(img.width, maxW);
+  let out = url;
+  for (let step = 0; step < 12; step++) {
+    c.width = Math.max(1, Math.round(w));
+    c.height = Math.max(1, Math.round((img.height * w) / img.width));
+    ctx.fillStyle = '#fff'; // latar putih untuk gambar transparan (PNG)
+    ctx.fillRect(0, 0, c.width, c.height);
+    ctx.drawImage(img, 0, 0, c.width, c.height);
+    for (let q = quality; q >= 0.4; q -= 0.1) {
+      out = c.toDataURL('image/jpeg', q);
+      if (dataUrlBytes(out) <= maxBytes) return out;
+    }
+    w *= 0.85;
+  }
+  return out;
 }
 
 export const waLink = (phone?: string | null, text = '') => {

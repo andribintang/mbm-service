@@ -163,6 +163,8 @@ export interface SPK {
   branchId?: string | null;
   branchName?: string | null;
   assignedBranches: string[];
+  /** Bengkel yang ditugaskan: unit tanpa cabang bebas diambil bengkel-bengkel ini (servis pertama = pemilik). */
+  poolBranches?: string[];
   picBengkel?: string | null;
   totalUnit: number;
   totalSudahServis: number;
@@ -340,8 +342,6 @@ export const IMPORT_FIELDS: { key: string; label: string; required?: boolean; al
   { key: 'bengkel', label: 'Bengkel', aliases: ['bengkel', 'bengkel cabang', 'nama bengkel', 'ahass'] },
   { key: 'picBengkel', label: 'PIC Bengkel', aliases: ['pic bengkel'] },
   { key: 'noTelp', label: 'No. Telp PIC', aliases: ['no tlp pic', 'no telp', 'no tlp', 'telp', 'no hp'] },
-  { key: 'region', label: 'Region', aliases: ['region', 'regional'] },
-  { key: 'area', label: 'Area', aliases: ['area'] },
   { key: 'cabangPNM', label: 'Cabang PNM', aliases: ['cabang pnm', 'pnm'] },
   { key: 'unitMekaar', label: 'Unit / Cabang Mekaar', aliases: ['unit mekaar', 'cabang mekaar', 'mekaar', 'kantor mekaar'] },
   { key: 'picMekaar', label: 'PIC Mekaar', aliases: ['pic mekaar', 'pic'] },
