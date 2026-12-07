@@ -570,6 +570,7 @@ r.post('/import', HO, async (req: AuthedRequest, res) => {
         noRangka: String(raw.noRangka ?? '').toUpperCase().trim(),
         namaType: raw.namaType || null, tahunPembuatan: raw.tahunPembuatan ? String(raw.tahunPembuatan).slice(0, 10) : null,
         ...bf, picBengkel: raw.picBengkel || null, noTelp: raw.noTelp ? String(raw.noTelp) : null,
+        region: String(raw.region ?? '').trim() || um?.region || null, area: String(raw.area ?? '').trim() || um?.area || null,
         unitMekaar: um?.unitMekaarName ?? null, unitMekaarId: um?.id ?? null, cabangPNM: pnm || um?.cabangPNM || null,
         picMekaar: raw.picMekaar || null, contactPerson: raw.contactPerson ? String(raw.contactPerson) : null,
         tglLastService: normalizeDate(raw.tglLastService) || null, alamat: raw.alamat || null,

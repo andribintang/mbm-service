@@ -397,7 +397,7 @@ export default function AdminImportWizard({ onDone }: { onDone: () => void }) {
             )}
             <div className="mt-3 max-h-80 overflow-auto rounded-xl border border-slate-200">
               <table className="min-w-full text-xs">
-                <thead className="sticky top-0 bg-slate-50"><tr>{['No. SPK', 'Nopol', 'No Mesin', 'No Rangka', 'Tipe', 'Tahun', 'Cabang', 'Unit Mekaar', ''].map((h) => <th key={h} className="th">{h}</th>)}</tr></thead>
+                <thead className="sticky top-0 bg-slate-50"><tr>{['No. SPK', 'Nopol', 'No Mesin', 'No Rangka', 'Tipe', 'Tahun', 'Cabang', 'Unit Mekaar', 'Region / Area', ''].map((h) => <th key={h} className="th">{h}</th>)}</tr></thead>
                 <tbody>
                   {finalRows.slice(0, 100).map((r, i) => (
                     <tr key={i} className="border-t border-slate-100">
@@ -405,6 +405,7 @@ export default function AdminImportWizard({ onDone }: { onDone: () => void }) {
                       <td className="td">{r.namaType}</td><td className="td">{r.tahunPembuatan}</td>
                       <td className="td">{r.branchId ? <>{data.branches.find((b) => b.id === r.branchId)?.branchName}{r.viaHistory && <span className="ml-1 text-[10px] text-emerald-600">(sebelumnya)</span>}</> : targets.length ? <span className="text-brand-700">Bebas diambil</span> : <span className="text-amber-600">-</span>}</td>
                       <td className="td">{r.unitMekaar}</td>
+                      <td className="td">{[r.region, r.area].filter(Boolean).join(' / ') || <span className="text-slate-300">-</span>}</td>
                       <td className="td">{isExisting(r) ? <span className="chip bg-sky-50 text-sky-700">{strategy === 'UPDATE' ? 'PERBARUI' : 'LEWATI'}</span> : <span className="chip bg-emerald-50 text-emerald-700">BARU</span>}</td>
                     </tr>
                   ))}
