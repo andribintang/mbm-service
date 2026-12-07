@@ -1,5 +1,5 @@
 import { useMemo, useState, type ReactNode } from 'react';
-import { Area, AreaChart, Bar, BarChart, CartesianGrid, Cell, Legend, Pie, PieChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts';
+import { Area, AreaChart, CartesianGrid, Cell, Legend, Pie, PieChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts';
 import { AlertTriangle, Bike, CheckCircle2, Clock, FileText, XCircle } from 'lucide-react';
 import { useApp, isHORole } from '../../lib/store';
 import { cls, formatLocalDateID, getIncompleteReasons, isoToLocalYMD, pct, todayYMD } from '../../lib/utils';
@@ -51,17 +51,31 @@ export default function AdminDashboard() {
   const gagalToday = gagal.filter((u) => u.tanggalKunjungan === today);
   const progress = pct(sudah.length + gagal.length, units.length);
 
-  const byBranch = useMemo(() => {
-    const m = new Map<string, { name: string; sudah: number; gagal: number; belum: number; total: number }>();
+
+  // Target vs Actual per cabang: unit milik cabang = target penuh; unit "bebas diambil" dibagi rata
+  // ke bengkel yang ditugaskan di SPK-nya. Actual = unit SUDAH SERVIS milik cabang.
+  const targets = useMemo(() => {
+    const poolOf = new Map(data.spks.map((s) => [s.id, s.poolBranches || []]));
+    const m = new Map<string, { id: string; name: string; target: number; actual: number; gagal: number }>();
+    const row = (id: string) => {
+      if (!m.has(id)) m.set(id, { id, name: data.branches.find((b) => b.id === id)?.branchName || '?', target: 0, actual: 0, gagal: 0 });
+      return m.get(id)!;
+    };
     for (const u of units) {
-      const k = u.branchName || (pooled.has(u.spkId || '') ? 'Bebas diambil' : 'Belum dialokasi');
-      const e = m.get(k) || { name: k, sudah: 0, gagal: 0, belum: 0, total: 0 };
-      e.total++;
-      if (u.status === 'SUDAH SERVIS') e.sudah++; else if (u.status === 'TIDAK DAPAT DISERVIS') e.gagal++; else e.belum++;
-      m.set(k, e);
+      if (u.branchId) {
+        const e = row(u.branchId);
+        e.target++;
+        if (u.status === 'SUDAH SERVIS') e.actual++; else if (u.status === 'TIDAK DAPAT DISERVIS') e.gagal++;
+      } else {
+        const pool = poolOf.get(u.spkId || '') || [];
+        pool.forEach((b) => { row(b).target += 1 / pool.length; });
+      }
     }
-    return [...m.values()].sort((a, b) => b.total - a.total);
-  }, [units]);
+    return [...m.values()].map((e) => ({ ...e, target: Math.round(e.target * 10) / 10, pct: pct(e.actual, e.target) }))
+      .sort((a, b) => b.target - a.target);
+  }, [units, data.spks, data.branches]);
+  const totalTarget = targets.reduce((a, e) => a + e.target, 0);
+  const totalActual = targets.reduce((a, e) => a + e.actual, 0);
 
   const byArea = useMemo(() => {
     const m = new Map<string, { name: string; total: number; done: number }>();
@@ -240,20 +254,39 @@ export default function AdminDashboard() {
         </div>
 
         <div className="card p-4 xl:col-span-2">
-          <SectionTitle title="Progres per cabang bengkel" />
-          <div style={{ height: Math.max(240, byBranch.length * 34) }}>
-            <ResponsiveContainer>
-              <BarChart data={byBranch} layout="vertical" margin={{ left: 20, right: 8 }} barSize={16}>
-                <CartesianGrid strokeDasharray="3 3" horizontal={false} stroke="#e2e8f0" />
-                <XAxis type="number" allowDecimals={false} tick={{ fontSize: 11, fill: '#64748b' }} axisLine={false} tickLine={false} />
-                <YAxis type="category" dataKey="name" width={130} tick={{ fontSize: 11, fill: '#334155' }} axisLine={false} tickLine={false} />
-                <Tooltip contentStyle={TOOLTIP} cursor={{ fill: '#f1f5f9' }} /><Legend iconType="circle" wrapperStyle={{ fontSize: 12 }} />
-                <Bar dataKey="sudah" name="Sudah" stackId="a" fill="#10b981" />
-                <Bar dataKey="gagal" name="Gagal" stackId="a" fill="#f43f5e" />
-                <Bar dataKey="belum" name="Belum" stackId="a" fill="#e2e8f0" radius={[0, 6, 6, 0]} />
-              </BarChart>
-            </ResponsiveContainer>
-          </div>
+          <SectionTitle title="Target vs Actual per cabang bengkel" />
+          <p className="-mt-2 mb-3 text-xs text-slate-500">Target = unit SPK milik cabang + bagian rata unit “bebas diambil” dari SPK yang ditugaskan ke cabang. Actual = unit sudah servis.</p>
+          {targets.length ? (
+            <div className="overflow-x-auto">
+              <table className="min-w-full text-sm">
+                <thead><tr className="text-left text-[11px] uppercase tracking-wide text-slate-500">
+                  <th className="py-2 pr-3">Cabang</th><th className="px-3 text-right">Target</th><th className="px-3 text-right">Actual</th>
+                  <th className="px-3 text-right">Gagal</th><th className="px-3 text-right">Sisa</th><th className="w-1/3 pl-3">Pencapaian</th>
+                </tr></thead>
+                <tbody>
+                  {targets.map((e) => (
+                    <tr key={e.id} className="cursor-pointer border-t border-slate-100 hover:bg-slate-50"
+                      onClick={() => setKpi({ title: `Unit ${e.name}`, units: units.filter((u) => u.branchId === e.id) })}>
+                      <td className="py-2 pr-3 font-semibold">{e.name}</td>
+                      <td className="px-3 text-right tabular-nums">{e.target.toLocaleString('id-ID')}</td>
+                      <td className="px-3 text-right font-bold tabular-nums text-emerald-600">{e.actual.toLocaleString('id-ID')}</td>
+                      <td className="px-3 text-right tabular-nums text-rose-600">{e.gagal.toLocaleString('id-ID')}</td>
+                      <td className="px-3 text-right tabular-nums text-amber-600">{Math.max(0, Math.round((e.target - e.actual - e.gagal) * 10) / 10).toLocaleString('id-ID')}</td>
+                      <td className="pl-3"><div className="flex items-center gap-2"><ProgressBar value={e.pct} /><span className="w-12 text-right text-xs font-bold tabular-nums">{e.pct}%</span></div></td>
+                    </tr>
+                  ))}
+                </tbody>
+                <tfoot><tr className="border-t-2 border-slate-200 font-bold">
+                  <td className="py-2 pr-3">Total</td>
+                  <td className="px-3 text-right tabular-nums">{Math.round(totalTarget).toLocaleString('id-ID')}</td>
+                  <td className="px-3 text-right tabular-nums text-emerald-600">{totalActual.toLocaleString('id-ID')}</td>
+                  <td colSpan={2} />
+                  <td className="pl-3"><div className="flex items-center gap-2"><ProgressBar value={pct(totalActual, totalTarget)} /><span className="w-12 text-right text-xs tabular-nums">{pct(totalActual, totalTarget)}%</span></div></td>
+                </tr></tfoot>
+              </table>
+              {unassigned.length > 0 && <p className="mt-2 text-xs text-amber-700">{unassigned.length.toLocaleString('id-ID')} unit belum dialokasi ke bengkel mana pun (belum masuk target cabang).</p>}
+            </div>
+          ) : <p className="py-8 text-center text-sm text-slate-400">Belum ada unit yang ditugaskan ke cabang.</p>}
         </div>
         <div className="card p-4">
           <SectionTitle title="Komposisi status" />
