@@ -7,8 +7,9 @@ import { cls, exportRows, formatDateDDMMYYYY, parseDateToYYYYMMDD, plateKey, tod
 import { KENDALA_OPTIONS, type Unit, type UnitStatus } from '../../types';
 import { Field, Modal, StatusBadge, Tabs } from '../ui';
 import { useChecklist } from '../checklist';
+import ProblemList, { type Problem } from './ProblemList';
 
-type Row = { nopol: string; nomorSPK?: string; noMesin?: string; status?: string; tglSvc?: string; tanggalKunjungan?: string; alasanKendala?: string; keterangan?: string; mekanik?: string; bengkel?: string };
+type Row = { __row?: number; nopol: string; nomorSPK?: string; noMesin?: string; status?: string; tglSvc?: string; tanggalKunjungan?: string; alasanKendala?: string; keterangan?: string; mekanik?: string; bengkel?: string };
 /** 'TETAP' = status servis tidak diubah (mis. hanya memindah cabang bengkel). */
 type TargetStatus = UnitStatus | 'TETAP';
 type Matched = Row & { unit?: Unit; problem?: string; finalStatus?: TargetStatus | null; branchId?: string | null };
@@ -50,9 +51,15 @@ export default function BulkStatusUpdate({ onClose, scopeUnits }: { onClose: () 
   const [defAlasan, setDefAlasan] = useState('');
   const [defMekanik, setDefMekanik] = useState('');
   const [busy, setBusy] = useState(false);
-  const [result, setResult] = useState<{ updated: number; notFound: string[]; errors: string[] } | null>(null);
+  type Res = { updated: number; notFound: string[]; errors: string[]; failed?: { label: string; reason: string }[] };
+  const [result, setResult] = useState<Res | null>(null);
 
   const activeSpk = useMemo(() => new Set(data.spks.filter((s) => !['CLOSED', 'NON AKTIF'].includes(s.statusSPK)).map((s) => s.id)), [data.spks]);
+  const allByPlate = useMemo(() => {
+    const m = new Map<string, Unit[]>();
+    for (const u of data.units) { const k = plateKey(u.stnkNoPolisi); m.set(k, [...(m.get(k) || []), u]); }
+    return m;
+  }, [data.units]);
   const byPlate = useMemo(() => {
     const m = new Map<string, Unit[]>();
     for (const u of scopeUnits || data.units) { const k = plateKey(u.stnkNoPolisi); m.set(k, [...(m.get(k) || []), u]); }
@@ -61,10 +68,10 @@ export default function BulkStatusUpdate({ onClose, scopeUnits }: { onClose: () 
 
   const rows: Row[] = useMemo(() => {
     if (src === 'excel') return fileRows;
-    return paste.split(/\r?\n/).map((l) => l.trim()).filter(Boolean).map((l) => {
+    return paste.split(/\r?\n/).map((l) => l.trim()).filter(Boolean).map((l, i) => {
       // Baris boleh berisi "B 1234 ABC" saja atau "B 1234 ABC <tab> status" dari Excel/WhatsApp
       const parts = l.split(/\t|;|,/).map((x) => x.trim());
-      return { nopol: parts[0], status: parts[1] || undefined };
+      return { __row: i + 1, nopol: parts[0], status: parts[1] || undefined };
     });
   }, [src, paste, fileRows]);
 
@@ -75,19 +82,27 @@ export default function BulkStatusUpdate({ onClose, scopeUnits }: { onClose: () 
     if (cands.length > 1) { const a = cands.filter((u) => activeSpk.has(u.spkId || '')); if (a.length) cands = a; }
     if (cands.length > 1) { const b = cands.filter((u) => u.status === 'BELUM SERVIS'); if (b.length === 1) cands = b; }
     const finalStatus: TargetStatus | null = r.status ? normStatus(r.status) : defStatus;
-    if (!cands.length) return { ...r, problem: 'Tidak ditemukan', finalStatus };
-    if (cands.length > 1) return { ...r, problem: `${cands.length} unit cocok (isi No. SPK)`, finalStatus };
-    if (!finalStatus) return { ...r, unit: cands[0], problem: `Status "${r.status}" tidak dikenal`, finalStatus };
+    if (!cands.length) {
+      const all = allByPlate.get(plateKey(r.nopol)) || [];
+      const problem = !plateKey(r.nopol) ? 'Nopol kosong'
+        : all.length && scopeUnits ? 'Ada di data, tapi tersaring filter halaman (mis. SPK tidak aktif / cabang lain) — ubah filter lalu ulangi'
+        : r.nomorSPK && all.length ? `Nopol ada, tapi tidak di SPK ${r.nomorSPK}`
+        : r.noMesin && all.length ? `Nopol ada, tapi No. Mesin ${r.noMesin} tidak cocok`
+        : 'Nopol tidak ditemukan di data kendaraan (cek penulisan)';
+      return { ...r, problem, finalStatus };
+    }
+    if (cands.length > 1) return { ...r, problem: `${cands.length} unit dengan nopol ini di SPK berbeda — isi kolom NO SPK`, finalStatus };
+    if (!finalStatus) return { ...r, unit: cands[0], problem: `Status "${r.status}" tidak dikenal (pakai SUDAH / BELUM / GAGAL)`, finalStatus };
     // Kolom BENGKEL (Admin HO): nama/kode cabang dicocokkan longgar
     let branchId: string | null | undefined;
     if (ho && r.bengkel) {
       const k = normName(r.bengkel);
       const b = data.branches.find((x) => normName(x.branchName) === k || normName(x.branchCode) === k);
-      if (!b) return { ...r, unit: cands[0], problem: `Bengkel "${r.bengkel}" tidak dikenal`, finalStatus };
+      if (!b) return { ...r, unit: cands[0], problem: `Bengkel "${r.bengkel}" tidak ada di master Cabang Bengkel`, finalStatus };
       if (b.id !== cands[0].branchId) branchId = b.id;
     }
     return { ...r, unit: cands[0], finalStatus, branchId };
-  }), [rows, byPlate, activeSpk, defStatus, ho, data.branches]);
+  }), [rows, byPlate, allByPlate, activeSpk, defStatus, ho, data.branches, scopeUnits]);
 
   const ok = matched.filter((m) => m.unit && !m.problem);
   const bad = matched.filter((m) => m.problem);
@@ -105,8 +120,8 @@ export default function BulkStatusUpdate({ onClose, scopeUnits }: { onClose: () 
     if (hIdx < 0) { setFileRows([]); setFileName(`${f.name} — kolom NOPOL tidak ditemukan`); return; }
     const head = aoa[hIdx].map((c: any) => HEADER_MAP[String(c).trim().toUpperCase()]);
     const out: Row[] = [];
-    for (const r of aoa.slice(hIdx + 1)) {
-      const o: any = {};
+    for (const [i, r] of aoa.slice(hIdx + 1).entries()) {
+      const o: any = { __row: hIdx + 2 + i };
       head.forEach((k: keyof Row | undefined, i: number) => { if (k && String(r[i] ?? '').trim() !== '') o[k] = r[i] instanceof Date ? r[i] : String(r[i]).trim(); });
       if (!o.nopol) continue;
       if (o.tglSvc) o.tglSvc = parseDateToYYYYMMDD(o.tglSvc);
@@ -142,7 +157,7 @@ export default function BulkStatusUpdate({ onClose, scopeUnits }: { onClose: () 
       mechanicName: m.mekanik || defMekanik || undefined,
       checklist: m.finalStatus === 'SUDAH SERVIS' ? allChecklist : undefined,
     }));
-    const r = await run(() => api<{ updated: number; notFound: string[]; errors: string[] }>('/units/bulk-status', { body: { items } }), 'Update massal selesai');
+    const r = await run(() => api<Res>('/units/bulk-status', { body: { items } }), 'Update massal selesai');
     setBusy(false);
     if (r) setResult(r);
   };
@@ -161,10 +176,12 @@ export default function BulkStatusUpdate({ onClose, scopeUnits }: { onClose: () 
         <div className="py-4 text-center">
           <CheckCircle2 size={48} className="mx-auto text-emerald-500" />
           <h3 className="mt-2 text-lg font-bold">{result.updated} unit berhasil diperbarui</h3>
-          {(result.notFound.length > 0 || result.errors.length > 0) && (
-            <div className="mx-auto mt-3 max-w-lg rounded-xl bg-amber-50 p-3 text-left text-sm text-amber-800">
-              {result.notFound.length > 0 && <div>Tidak ditemukan: {result.notFound.join(', ')}</div>}
-              {result.errors.map((e, i) => <div key={i}>{e}</div>)}
+          {(bad.length > 0 || (result.failed || []).length > 0) && (
+            <div className="mx-auto mt-4 max-w-2xl">
+              <ProblemList fileName="update-massal-gagal" title="Tidak diproses" problems={[
+                ...bad.map((m) => ({ row: m.__row, label: m.nopol, reason: m.problem! })),
+                ...(result.failed || []).map((f) => ({ row: ok.find((m) => m.unit?.stnkNoPolisi === f.label)?.__row, label: f.label, reason: f.reason })),
+              ] as Problem[]} />
             </div>
           )}
         </div>
@@ -218,6 +235,7 @@ export default function BulkStatusUpdate({ onClose, scopeUnits }: { onClose: () 
                 {unchanged > 0 && <span className="chip bg-slate-100 text-slate-600">{unchanged} tidak ada perubahan</span>}
                 {bad.length > 0 && <span className="chip bg-rose-100 text-rose-700"><AlertTriangle size={12} />{bad.length} bermasalah (dilewati)</span>}
               </div>
+              {bad.length > 0 && <div className="mb-2"><ProblemList fileName="update-massal-bermasalah" title="Tidak bisa diproses" problems={bad.map((m) => ({ row: m.__row, label: m.nopol, reason: m.problem! }))} max={50} /></div>}
               <div className="max-h-72 overflow-auto rounded-xl border border-slate-200">
                 <table className="min-w-full text-xs">
                   <thead className="sticky top-0 bg-slate-50"><tr>{['Nopol', 'SPK', 'Unit Mekaar', 'Bengkel', 'Status saat ini', 'Menjadi', 'Tanggal', 'Catatan'].map((h) => <th key={h} className="th">{h}</th>)}</tr></thead>
