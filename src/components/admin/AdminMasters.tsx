@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState, type ReactNode } from 'react';
-import { AlertTriangle, CheckCircle2, Layers, Pencil, Plus, Power, PowerOff, Trash2, Car } from 'lucide-react';
+import { AlertTriangle, CheckCircle2, Combine, Layers, Pencil, Plus, Power, PowerOff, Trash2, Car } from 'lucide-react';
 import { useApp, isHORole } from '../../lib/store';
 import { api } from '../../lib/api';
 import { cls, exportRows, todayYMD } from '../../lib/utils';
@@ -15,13 +15,15 @@ type StatusTab = 'all' | 'active' | 'inactive';
 
 function MasterCrud<T extends { id: string; isActive: boolean }>({
   title, subtitle, rows, endpoint, entity, fields, bulkFields, columns, nameOf, extraActions, readOnly, stats, filter,
-  searchPlaceholder, deleteBlocked, importCfg,
+  searchPlaceholder, deleteBlocked, importCfg, merge,
 }: {
   title: string; subtitle: string; rows: T[]; endpoint: string; entity: string; fields: FieldDef[]; bulkFields: FieldDef[];
   columns: Column<T>[]; nameOf: (r: T) => string; extraActions?: (r: T) => ReactNode; readOnly?: boolean;
   stats?: StatTileDef[]; filter?: FilterDef<T>; searchPlaceholder?: string;
   /** Alasan data tidak bisa dihapus (mis. masih punya unit). Ditampilkan di konfirmasi hapus. */
   deleteBlocked?: (r: T) => string | null;
+  /** Fitur gabungkan duplikat: usage = jumlah kendaraan yang memakai data ini */
+  merge?: { usage: (r: T) => number; sub?: (r: T) => ReactNode };
   importCfg?: { columns: ImportColumn[]; keyField: string; guide?: string[]; references?: { sheet: string; rows: Record<string, string | number>[] }[] };
 }) {
   const { run, data } = useApp();
@@ -32,6 +34,13 @@ function MasterCrud<T extends { id: string; isActive: boolean }>({
   const [fv, setFv] = useState('');
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const [bulk, setBulk] = useState<null | 'edit' | 'delete'>(null);
+  const [mergeGroups, setMergeGroups] = useState<null | 'auto' | 'manual'>(null);
+  const dupGroups = useMemo(() => {
+    if (!merge) return [];
+    const m = new Map<string, T[]>();
+    rows.forEach((r) => { const k = nameKey(nameOf(r)); if (k) m.set(k, [...(m.get(k) || []), r]); });
+    return [...m.values()].filter((g) => g.length > 1);
+  }, [rows, merge, nameOf]);
 
   // Buang id yang sudah tidak ada (mis. setelah dihapus)
   useEffect(() => {
@@ -91,6 +100,8 @@ function MasterCrud<T extends { id: string; isActive: boolean }>({
     <div className={cls(selected.size > 0 && 'pb-20')}>
       <PageHeader title={title} subtitle={subtitle}
         actions={!readOnly && <>
+          {dupGroups.length > 0 && <button className="btn-secondary border-amber-300 text-amber-700 hover:bg-amber-50" onClick={() => setMergeGroups('auto')}>
+            <AlertTriangle size={16} />{dupGroups.length} kemungkinan duplikat</button>}
           {importCfg && <ImportExcelButton title={entity} endpoint={endpoint} columns={importCfg.columns} keyField={importCfg.keyField}
             existingKeys={rows.map((r) => String((r as any)[importCfg.keyField] ?? ''))} templateName={importFileName(endpoint)}
             guide={importCfg.guide} references={importCfg.references} />}
@@ -126,6 +137,7 @@ function MasterCrud<T extends { id: string; isActive: boolean }>({
       {!readOnly && (
         <BulkBar count={selected.size} onClear={() => setSelected(new Set())}>
           <BulkBtn onClick={() => setBulk('edit')}><Pencil size={15} />Edit Massal</BulkBtn>
+          {merge && selected.size > 1 && <BulkBtn onClick={() => setMergeGroups('manual')}><Combine size={15} />Gabungkan</BulkBtn>}
           <BulkBtn onClick={() => bulkStatus(true)}><Power size={15} />Aktifkan</BulkBtn>
           <BulkBtn onClick={() => bulkStatus(false)}><PowerOff size={15} />Nonaktifkan</BulkBtn>
           <BulkBtn danger onClick={() => setBulk('delete')}><Trash2 size={15} />Hapus</BulkBtn>
@@ -146,6 +158,11 @@ function MasterCrud<T extends { id: string; isActive: boolean }>({
         </Modal>
       )}
 
+      {mergeGroups && merge && (
+        <MergeModal entity={entity} endpoint={endpoint} nameOf={nameOf} usage={merge.usage} sub={merge.sub}
+          groups={mergeGroups === 'auto' ? dupGroups : [selRows]} manual={mergeGroups === 'manual'}
+          onClose={() => setMergeGroups(null)} onMerged={() => { setSelected(new Set()); if (mergeGroups === 'manual') setMergeGroups(null); }} />
+      )}
       {bulk === 'edit' && (
         <BulkEditModal entity={entity} endpoint={endpoint} fields={bulkFields} rows={selRows} nameOf={nameOf}
           onClose={() => setBulk(null)} onDone={() => { setBulk(null); setSelected(new Set()); }} />
@@ -164,6 +181,60 @@ function MasterCrud<T extends { id: string; isActive: boolean }>({
       {/* Datalist dipakai form tunggal & edit massal */}
       <datalist id="dl-pnm">{data.cabangPnm.map((c) => <option key={c.id} value={c.cabangPNM} />)}</datalist>
     </div>
+  );
+}
+
+const nameKey = (s: unknown) => String(s ?? '').toLowerCase().replace(/[^a-z0-9]/g, '');
+
+function MergeModal<T extends { id: string; isActive: boolean }>({ entity, endpoint, groups, nameOf, usage, sub, manual, onClose, onMerged }: {
+  entity: string; endpoint: string; groups: T[][]; nameOf: (r: T) => string; usage: (r: T) => number; sub?: (r: T) => ReactNode;
+  manual: boolean; onClose: () => void; onMerged: () => void;
+}) {
+  const { run, toast } = useApp();
+  // Data utama default: yang paling banyak dipakai kendaraan
+  const pickDefault = (g: T[]) => [...g].sort((a, b) => usage(b) - usage(a))[0]?.id;
+  const [target, setTarget] = useState<Record<number, string>>({});
+  const [busy, setBusy] = useState<number | null>(null);
+  const doMerge = async (gi: number, g: T[]) => {
+    const tid = target[gi] || pickDefault(g);
+    setBusy(gi);
+    const res = await run(() => api<{ merged: number; movedUnits: number }>(`/${endpoint}/merge`, { body: { targetId: tid, sourceIds: g.filter((r) => r.id !== tid).map((r) => r.id) } }));
+    setBusy(null);
+    if (res) { toast(`${res.merged} ${entity} digabungkan, ${res.movedUnits} kendaraan dipindahkan`); onMerged(); }
+  };
+  return (
+    <Modal open size="lg" onClose={onClose} title={<span className="inline-flex items-center gap-2"><Combine size={18} className="text-brand-600" />Gabungkan {entity} {manual ? 'terpilih' : 'duplikat'}</span>}
+      footer={<button className="btn-secondary" onClick={onClose}>Tutup</button>}>
+      <p className="mb-3 text-sm text-slate-600">
+        Pilih <b>data utama</b> yang dipertahankan. Kendaraan dari data lain dipindahkan ke data utama, kolom kosong data utama dilengkapi, lalu data lain dihapus.
+        {!manual && ' Kelompok di bawah terdeteksi karena namanya sama jika spasi & tanda baca diabaikan.'}
+      </p>
+      {groups.length === 0 && <div className="rounded-2xl bg-emerald-50 p-4 text-center text-sm font-semibold text-emerald-700">Tidak ada duplikat lagi.</div>}
+      <div className="space-y-3">
+        {groups.map((g, gi) => {
+          const tid = target[gi] || pickDefault(g);
+          return (
+            <div key={g.map((r) => r.id).join()} className="rounded-2xl border border-slate-200">
+              <div className="divide-y divide-slate-100">
+                {g.map((r) => (
+                  <label key={r.id} className={cls('flex cursor-pointer items-center gap-3 px-3 py-2.5', tid === r.id && 'bg-brand-50/50')}>
+                    <input type="radio" className="h-4 w-4 accent-brand-600" checked={tid === r.id} onChange={() => setTarget({ ...target, [gi]: r.id })} />
+                    <div className="min-w-0 flex-1"><NameCell name={nameOf(r)} sub={sub?.(r)} /></div>
+                    {!r.isActive && <span className="chip bg-slate-100 text-slate-500">Nonaktif</span>}
+                    <CountPill n={usage(r)} tone="sky" />
+                    {tid === r.id ? <span className="chip w-20 justify-center bg-brand-600 text-white">Utama</span> : <span className="chip w-20 justify-center bg-slate-100 text-slate-500">Dihapus</span>}
+                  </label>
+                ))}
+              </div>
+              <div className="flex justify-end rounded-b-2xl border-t border-slate-100 bg-slate-50/60 px-3 py-2">
+                <button className="btn-primary h-9" disabled={busy !== null} onClick={() => doMerge(gi, g)}>
+                  <Combine size={15} />{busy === gi ? 'Menggabungkan…' : `Gabungkan ${g.length} data`}</button>
+              </div>
+            </div>
+          );
+        })}
+      </div>
+    </Modal>
   );
 }
 
@@ -338,6 +409,7 @@ export function AdminMasterCabangPNM() {
     <MasterCrud title="Master Cabang PNM" subtitle="Cabang PNM pemilik unit Mekaar" entity="Cabang PNM"
       rows={rows} endpoint="cabang-pnm" nameOf={(r) => r.cabangPNM} searchPlaceholder="Cari cabang PNM, catatan…"
       readOnly={!isHORole(user)}
+      merge={{ usage: (r) => un.get(r.cabangPNM) || 0, sub: (r) => `${mk.get(r.cabangPNM) || 0} unit mekaar` }}
       stats={[
         { label: 'Total Cabang PNM', value: rows.length, icon: statIcon(Layers), tone: 'bg-slate-100 text-slate-700' },
         { label: 'Aktif', value: rows.filter((r) => r.isActive).length, icon: statIcon(CheckCircle2), tone: 'bg-emerald-50 text-emerald-600' },
@@ -380,6 +452,7 @@ export function AdminMasterUnitMekaar() {
       <MasterCrud title="Master Unit Mekaar" subtitle="Kantor unit Mekaar (lokasi kendaraan)" entity="Unit Mekaar"
         rows={rows} endpoint="unit-mekaar" nameOf={(r) => r.unitMekaarName} searchPlaceholder="Cari unit mekaar, cabang PNM, area, PIC…"
         readOnly={!isHORole(user)}
+        merge={{ usage: (r) => count(r.id, r.unitMekaarName), sub: (r) => r.cabangPNM || 'Cabang PNM belum diisi' }}
         stats={[
           { label: 'Total Unit Mekaar', value: rows.length, icon: statIcon(Layers), tone: 'bg-slate-100 text-slate-700' },
           { label: 'Aktif', value: rows.filter((r) => r.isActive).length, icon: statIcon(CheckCircle2), tone: 'bg-emerald-50 text-emerald-600' },
