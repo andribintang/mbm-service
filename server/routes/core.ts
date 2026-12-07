@@ -1,7 +1,7 @@
 import { Router } from 'express';
 import bcrypt from 'bcryptjs';
 import { query, one, insert, update, mapRow, mapRows, uuid, now, bumpVersion, getVersion, pick, exec } from '../db';
-import { authenticate, signToken, isHO, requireRoles, type AuthedRequest } from '../auth';
+import { authenticate, signToken, signImpersonationToken, isHO, requireRoles, type AuthedRequest } from '../auth';
 import { logActivity, notify } from '../services';
 import type { User } from '../../src/types';
 import { loadExtras } from './extras';
@@ -100,7 +100,36 @@ r.post('/auth/register', async (req, res) => {
 
 r.get('/auth/me', authenticate, (req: AuthedRequest, res) => res.json({ user: req.user }));
 
+// ---------- LOGIN SEBAGAI (IMPERSONASI, KHUSUS SUPER ADMIN) ----------
+r.post('/auth/impersonate/stop', authenticate, async (req: AuthedRequest, res) => {
+  const sup = req.impersonator;
+  if (!sup) return res.status(400).json({ error: 'Anda tidak sedang masuk sebagai pengguna lain.' });
+  const target = req.user!;
+  await logActivity(sup, 'IMPERSONATE_STOP', 'users', target.uid,
+    `${sup.displayName} kembali ke akun Super Admin (selesai masuk sebagai ${target.displayName})`);
+  res.json({ token: signToken(sup.uid), user: sup });
+});
+
+r.post('/auth/impersonate/:uid', authenticate, async (req: AuthedRequest, res) => {
+  const me = req.user!;
+  if (req.impersonator) return res.status(400).json({ error: 'Kembali ke akun Super Admin dulu sebelum masuk sebagai pengguna lain.' });
+  if (me.role !== 'SUPER_ADMIN') return res.status(403).json({ error: 'Hanya Super Admin yang dapat masuk sebagai pengguna lain.' });
+  const row = await one<any>('SELECT * FROM users WHERE uid = ?', [req.params.uid]);
+  if (!row) return res.status(404).json({ error: 'Pengguna tidak ditemukan.' });
+  if (row.uid === me.uid) return res.status(400).json({ error: 'Tidak bisa masuk sebagai akun sendiri.' });
+  if (row.role === 'SUPER_ADMIN') return res.status(403).json({ error: 'Tidak bisa masuk sebagai sesama Super Admin.' });
+  if (!row.isActive || row.accountStatus !== 'ACTIVE') return res.status(400).json({ error: 'Hanya akun aktif yang dapat dimasuki.' });
+  const target = publicUser(row);
+  await logActivity(me, 'IMPERSONATE_START', 'users', target.uid,
+    `${me.displayName} masuk sebagai ${target.displayName} (${target.role}${target.branchName ? ', ' + target.branchName : ''})`);
+  res.json({
+    token: signImpersonationToken(target.uid, me.uid),
+    user: { ...target, impersonatedBy: { uid: me.uid, displayName: me.displayName } },
+  });
+});
+
 r.post('/auth/change-password', authenticate, async (req: AuthedRequest, res) => {
+  if (req.impersonator) return res.status(403).json({ error: 'Password tidak bisa diganti saat "Login sebagai". Gunakan Reset Password di menu Pengguna.' });
   const { oldPassword, newPassword } = req.body || {};
   if (!newPassword || String(newPassword).length < 6) return res.status(400).json({ error: 'Password baru minimal 6 karakter.' });
   const row = await one<any>('SELECT passwordHash FROM users WHERE uid = ?', [req.user!.uid]);
@@ -115,7 +144,9 @@ r.put('/auth/profile', authenticate, async (req: AuthedRequest, res) => {
   const data = pick<any>(req.body, ['displayName', 'phone']);
   await update('users', 'uid', req.user!.uid, { ...data, updatedAt: now() });
   await bumpVersion();
-  res.json({ user: publicUser(await one('SELECT * FROM users WHERE uid = ?', [req.user!.uid])) });
+  const user = publicUser(await one('SELECT * FROM users WHERE uid = ?', [req.user!.uid]));
+  if (req.user!.impersonatedBy) user.impersonatedBy = req.user!.impersonatedBy;
+  res.json({ user });
 });
 
 // ---------- PUBLIK ----------

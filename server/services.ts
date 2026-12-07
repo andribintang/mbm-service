@@ -24,7 +24,8 @@ export async function logActivity(
       entityId,
       before: before === undefined ? null : before,
       after: after === undefined ? null : after,
-      details,
+      // Aksi selama "Login sebagai" tetap tercatat atas nama Super Admin yang melakukannya
+      details: user?.impersonatedBy ? `${details} [via Super Admin ${user.impersonatedBy.displayName}]` : details,
       timestamp: now(),
     },
     conn,

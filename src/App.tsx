@@ -1,6 +1,7 @@
 import { lazy, Suspense, useEffect, useState } from 'react';
 import { useApp } from './lib/store';
 import LoginScreen from './components/LoginScreen';
+import ImpersonationBanner from './components/ImpersonationBanner';
 
 // Dipisah per peran: mekanik tidak perlu mengunduh kode halaman admin, dan sebaliknya
 const PublicDashboard = lazy(() => import('./components/PublicDashboard'));
@@ -44,9 +45,17 @@ export default function App() {
   if (publicMode) return <Suspense fallback={<Splash />}><PublicDashboard onExit={() => go('/')} /></Suspense>;
   if (!authReady) return <Splash />;
   if (!user) return <LoginScreen onOpenPublic={() => go('/dashboard/public')} />;
-  return (
+  const app = (
     <Suspense fallback={<Splash />}>
       {user.role === 'MEKANIK' ? <MechanicApp /> : <AdminApp onOpenPublic={() => go('/dashboard/public')} />}
     </Suspense>
+  );
+  if (!user.impersonatedBy) return app;
+  // key: paksa tampilan dimuat ulang bersih saat berganti akun
+  return (
+    <div className="flex h-full flex-col">
+      <ImpersonationBanner />
+      <div key={user.uid} className="min-h-0 flex-1 overflow-auto">{app}</div>
+    </div>
   );
 }

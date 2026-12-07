@@ -112,6 +112,8 @@ export interface User {
   lastLogin?: string | null;
   createdAt: string;
   updatedAt: string;
+  /** Hanya ada di sesi "Login sebagai": Super Admin yang sedang memakai akun ini. */
+  impersonatedBy?: { uid: string; displayName: string } | null;
 }
 
 export interface Branch {
