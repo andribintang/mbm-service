@@ -8,6 +8,7 @@ import coreRoutes from './routes/core';
 import masterRoutes from './routes/master';
 import opsRoutes from './routes/operations';
 import scanRoutes from './routes/scan';
+import maintenanceRoutes from './routes/maintenance';
 
 const PORT = Number(process.env.PORT || 3010);
 const isProd = process.env.NODE_ENV === 'production';
@@ -23,6 +24,7 @@ async function main() {
   app.use('/api', coreRoutes);
   app.use('/api', masterRoutes);
   app.use('/api', opsRoutes);
+  app.use('/api', maintenanceRoutes);
   app.use('/api', (_req, res) => res.status(404).json({ error: 'Endpoint tidak ditemukan.' }));
 
   if (isProd) {
