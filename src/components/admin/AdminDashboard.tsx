@@ -39,7 +39,10 @@ export default function AdminDashboard() {
   const sudah = units.filter((u) => u.status === 'SUDAH SERVIS');
   const belum = units.filter((u) => u.status === 'BELUM SERVIS');
   const gagal = units.filter((u) => u.status === 'TIDAK DAPAT DISERVIS');
-  const unassigned = units.filter((u) => !u.branchId);
+  // Unit tanpa cabang di SPK yang punya bengkel ditugaskan = "bebas diambil", bukan belum dialokasi
+  const pooled = new Set(data.spks.filter((s) => (s.poolBranches || []).length).map((s) => s.id));
+  const freeUnits = units.filter((u) => !u.branchId && pooled.has(u.spkId || ''));
+  const unassigned = units.filter((u) => !u.branchId && !pooled.has(u.spkId || ''));
   const incomplete = units.filter((u) => getIncompleteReasons(u).length > 0);
   const spks = data.spks.filter((s) => scope === 'all' || !['CLOSED', 'NON AKTIF'].includes(s.statusSPK));
   const svcDate = (u: Unit) => u.tglSvc || isoToLocalYMD(u.serviceCompletedAt);
@@ -51,7 +54,7 @@ export default function AdminDashboard() {
   const byBranch = useMemo(() => {
     const m = new Map<string, { name: string; sudah: number; gagal: number; belum: number; total: number }>();
     for (const u of units) {
-      const k = u.branchName || 'Belum dialokasi';
+      const k = u.branchName || (pooled.has(u.spkId || '') ? 'Bebas diambil' : 'Belum dialokasi');
       const e = m.get(k) || { name: k, sudah: 0, gagal: 0, belum: 0, total: 0 };
       e.total++;
       if (u.status === 'SUDAH SERVIS') e.sudah++; else if (u.status === 'TIDAK DAPAT DISERVIS') e.gagal++; else e.belum++;
@@ -86,6 +89,30 @@ export default function AdminDashboard() {
   }, [units]); // eslint-disable-line react-hooks/exhaustive-deps
   const avg7 = Math.round(trend.slice(-7).reduce((a, d) => a + d.servis, 0) / 7 * 10) / 10;
   const etaDays = avg7 > 0 ? Math.ceil(belum.length / avg7) : null;
+
+  // Target berbasis deadline SPK: tiap unit belum servis harus selesai sebelum SPK-nya kedaluwarsa.
+  // Laju dibutuhkan = nilai terbesar dari (unit dgn deadline ≤ D) / sisa hari ke D, untuk setiap deadline D.
+  const deadline = useMemo(() => {
+    const spkEnd = new Map(data.spks.map((s) => [s.id, s.masaBerlaku || '']));
+    const byDate = new Map<string, number>();
+    let noDate = 0;
+    for (const u of belum) {
+      const d = spkEnd.get(u.spkId || '') || '';
+      if (d) byDate.set(d, (byDate.get(d) || 0) + 1); else noDate++;
+    }
+    const dates = [...byDate.keys()].sort();
+    if (!dates.length) return null;
+    let cum = 0, need = 0, overdue = 0;
+    for (const d of dates) {
+      cum += byDate.get(d)!;
+      const left = daysBetween(today, d) + 1; // hari ini ikut dihitung
+      if (left <= 0) { overdue += byDate.get(d)!; continue; }
+      need = Math.max(need, (cum - overdue) / left);
+    }
+    const last = dates[dates.length - 1];
+    return { last, daysLeft: daysBetween(today, last), need: Math.ceil(need * 10) / 10, overdue, noDate };
+  }, [belum, data.spks, today]); // eslint-disable-line react-hooks/exhaustive-deps
+  const onTrack = deadline ? deadline.overdue === 0 && avg7 >= deadline.need : true;
 
   const topMechanics = useMemo(() => {
     const m = new Map<string, number>();
@@ -148,7 +175,18 @@ export default function AdminDashboard() {
             <HeroStat label="Servis hari ini" value={servisToday.length} sub={delta === 0 ? 'sama dgn kemarin' : `${delta > 0 ? '▲' : '▼'} ${Math.abs(delta)} vs kemarin`} subTone={delta >= 0 ? 'text-emerald-300' : 'text-rose-300'} onClick={() => setKpi({ title: 'Servis Hari Ini', units: servisToday })} />
             <HeroStat label="Kendala hari ini" value={gagalToday.length} sub="kunjungan gagal" onClick={() => setKpi({ title: 'Gagal Servis Hari Ini', units: gagalToday })} />
             <HeroStat label="Rata-rata 7 hari" value={avg7} sub="unit / hari" />
-            <HeroStat label="Estimasi selesai" value={etaDays == null ? '—' : `${etaDays} hari`} sub={`${belum.length.toLocaleString('id-ID')} unit tersisa`} />
+            {deadline ? (
+              <HeroStat label="Deadline SPK"
+                value={deadline.daysLeft < 0 ? `Lewat ${-deadline.daysLeft} hari` : deadline.daysLeft === 0 ? 'Hari ini' : `${deadline.daysLeft} hari lagi`}
+                sub={deadline.overdue
+                  ? `${deadline.overdue.toLocaleString('id-ID')} unit lewat masa berlaku SPK`
+                  : `butuh ${deadline.need.toLocaleString('id-ID')} unit/hari · ${onTrack ? 'laju cukup' : 'laju kurang'}`}
+                subTone={onTrack ? 'text-emerald-300' : 'text-rose-300'}
+                title={`SPK aktif terakhir berakhir ${formatLocalDateID(deadline.last)}. ${belum.length.toLocaleString('id-ID')} unit belum servis.${etaDays != null ? ` Dengan laju 7 hari terakhir (${avg7}/hari) perkiraan selesai ${etaDays} hari lagi.` : ''}${deadline.noDate ? ` ${deadline.noDate} unit di SPK tanpa masa berlaku.` : ''}`}
+                onClick={() => setKpi({ title: 'Belum Servis', units: belum })} />
+            ) : (
+              <HeroStat label="Estimasi selesai" value={etaDays == null ? '—' : `${etaDays} hari`} sub={`${belum.length.toLocaleString('id-ID')} unit tersisa · laju 7 hari`} />
+            )}
           </div>
         </div>
       </div>
@@ -158,8 +196,13 @@ export default function AdminDashboard() {
         <StatCard label="Sudah Servis" value={sudah.length.toLocaleString('id-ID')} sub={`${pct(sudah.length, units.length)}% dari total`} icon={<CheckCircle2 size={20} />} color="emerald" onClick={() => setKpi({ title: 'Sudah Servis', units: sudah })} />
         <StatCard label="Belum Servis" value={belum.length.toLocaleString('id-ID')} sub={`${pct(belum.length, units.length)}% dari total`} icon={<Clock size={20} />} color="amber" onClick={() => setKpi({ title: 'Belum Servis', units: belum })} />
         <StatCard label="Gagal Servis" value={gagal.length.toLocaleString('id-ID')} sub={`${pct(gagal.length, units.length)}% dari total`} icon={<XCircle size={20} />} color="rose" onClick={() => setKpi({ title: 'Gagal Servis', units: gagal })} />
-        <StatCard label="Belum Dialokasi" value={unassigned.length.toLocaleString('id-ID')} sub="tanpa cabang bengkel" icon={<FileText size={20} />} color="sky"
-          onClick={unassigned.length ? () => setKpi({ title: 'Belum Dialokasi', units: unassigned }) : undefined} />
+        {unassigned.length > 0 || !freeUnits.length ? (
+          <StatCard label="Belum Dialokasi" value={unassigned.length.toLocaleString('id-ID')} sub={freeUnits.length ? `+ ${freeUnits.length.toLocaleString('id-ID')} bebas diambil` : 'tanpa cabang bengkel'} icon={<FileText size={20} />} color="sky"
+            onClick={unassigned.length ? () => setKpi({ title: 'Belum Dialokasi', units: unassigned }) : undefined} />
+        ) : (
+          <StatCard label="Bebas Diambil" value={freeUnits.length.toLocaleString('id-ID')} sub="belum diambil bengkel" icon={<FileText size={20} />} color="sky"
+            onClick={() => setKpi({ title: 'Bebas Diambil', units: freeUnits })} />
+        )}
       </div>
 
       <div className="mt-4 grid gap-4 xl:grid-cols-3">
@@ -314,9 +357,9 @@ function SectionTitle({ title, sub }: { title: string; sub?: string }) {
   return <div className="mb-3"><h3 className="font-bold text-slate-900">{title}</h3>{sub && <p className="text-xs text-slate-500">{sub}</p>}</div>;
 }
 
-function HeroStat({ label, value, sub, subTone = 'text-slate-400', onClick }: { label: string; value: ReactNode; sub?: string; subTone?: string; onClick?: () => void }) {
+function HeroStat({ label, value, sub, subTone = 'text-slate-400', onClick, title }: { label: string; value: ReactNode; sub?: string; subTone?: string; onClick?: () => void; title?: string }) {
   return (
-    <button type="button" disabled={!onClick} onClick={onClick} className="rounded-2xl bg-white/[0.06] p-3 text-left ring-1 ring-white/10 transition enabled:hover:bg-white/10 disabled:cursor-default">
+    <button type="button" title={title} disabled={!onClick} onClick={onClick} className="rounded-2xl bg-white/[0.06] p-3 text-left ring-1 ring-white/10 transition enabled:hover:bg-white/10 disabled:cursor-default">
       <div className="text-[11px] font-semibold uppercase tracking-wider text-slate-400">{label}</div>
       <div className="mt-0.5 text-2xl font-extrabold tabular-nums">{value}</div>
       {sub && <div className={cls('text-xs font-medium', subTone)}>{sub}</div>}
