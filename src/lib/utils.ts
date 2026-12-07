@@ -143,21 +143,42 @@ export function readFileAsDataURL(file: File): Promise<string> {
 }
 
 /** Kompres foto sebelum dikirim ke server (scan plat). */
-export async function compressImage(file: File, maxW = 1600, quality = 0.85): Promise<string> {
+/** Ukuran byte sebenarnya dari data URL base64 */
+export const dataUrlBytes = (u: string) => Math.ceil(((u.length - u.indexOf(',') - 1) * 3) / 4);
+
+export const MAX_IMAGE_BYTES = 100 * 1024;
+
+/**
+ * Kompres gambar ke JPEG maksimal `maxBytes` (default 100 KB).
+ * Lebar dibatasi `maxW`, lalu kualitas diturunkan bertahap; bila masih terlalu besar,
+ * dimensi diperkecil 15% per langkah sampai ukurannya masuk.
+ */
+export async function compressImage(file: File, maxW = 1600, quality = 0.85, maxBytes = MAX_IMAGE_BYTES): Promise<string> {
   const url = await readFileAsDataURL(file);
-  return new Promise((resolve) => {
-    const img = new Image();
-    img.onload = () => {
-      const scale = Math.min(1, maxW / img.width);
-      const c = document.createElement('canvas');
-      c.width = Math.round(img.width * scale);
-      c.height = Math.round(img.height * scale);
-      c.getContext('2d')!.drawImage(img, 0, 0, c.width, c.height);
-      resolve(c.toDataURL('image/jpeg', quality));
-    };
-    img.onerror = () => resolve(url);
-    img.src = url;
+  const img = await new Promise<HTMLImageElement | null>((resolve) => {
+    const i = new Image();
+    i.onload = () => resolve(i);
+    i.onerror = () => resolve(null);
+    i.src = url;
   });
+  if (!img) return url;
+  const c = document.createElement('canvas');
+  const ctx = c.getContext('2d')!;
+  let w = Math.min(img.width, maxW);
+  let out = url;
+  for (let step = 0; step < 12; step++) {
+    c.width = Math.max(1, Math.round(w));
+    c.height = Math.max(1, Math.round((img.height * w) / img.width));
+    ctx.fillStyle = '#fff'; // latar putih untuk gambar transparan (PNG)
+    ctx.fillRect(0, 0, c.width, c.height);
+    ctx.drawImage(img, 0, 0, c.width, c.height);
+    for (let q = quality; q >= 0.4; q -= 0.1) {
+      out = c.toDataURL('image/jpeg', q);
+      if (dataUrlBytes(out) <= maxBytes) return out;
+    }
+    w *= 0.85;
+  }
+  return out;
 }
 
 export const waLink = (phone?: string | null, text = '') => {
