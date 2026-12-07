@@ -54,7 +54,7 @@ export default function IncompleteUnitsModal({ units, onClose }: { units: Unit[]
 
 const COLMAP: Record<string, string> = {
   NOPOL: 'stnkNoPolisi', 'NO POLISI': 'stnkNoPolisi', 'NO SPK': 'nomorSPK', 'NO RANGKA': 'noRangka', 'NO MESIN': 'noMesin', TIPE: 'namaType',
-  TAHUN: 'tahunPembuatan', 'CABANG PNM': 'cabangPNM', 'CABANG MEKAAR': 'unitMekaar', 'UNIT MEKAAR': 'unitMekaar', 'PIC MEKAAR': 'picMekaar',
+  TAHUN: 'tahunPembuatan', BENGKEL: 'branchName', 'BENGKEL CABANG': 'branchName', 'CABANG BENGKEL': 'branchName', 'CABANG PNM': 'cabangPNM', 'CABANG MEKAAR': 'unitMekaar', 'UNIT MEKAAR': 'unitMekaar', 'PIC MEKAAR': 'picMekaar',
 };
 
 export function ImportUpdateIncompleteModal({ onClose }: { onClose: () => void }) {

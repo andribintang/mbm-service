@@ -1,15 +1,18 @@
 import { useMemo, useState } from 'react';
 import * as XLSX from 'xlsx';
 import { ClipboardPaste, Download, FileSpreadsheet, CheckCircle2, AlertTriangle, XCircle, Loader2 } from 'lucide-react';
-import { useApp } from '../../lib/store';
+import { useApp, isHORole } from '../../lib/store';
 import { api } from '../../lib/api';
 import { cls, exportRows, formatDateDDMMYYYY, parseDateToYYYYMMDD, plateKey, todayYMD } from '../../lib/utils';
 import { KENDALA_OPTIONS, type Unit, type UnitStatus } from '../../types';
 import { Field, Modal, StatusBadge, Tabs } from '../ui';
 import { useChecklist } from '../checklist';
 
-type Row = { nopol: string; nomorSPK?: string; noMesin?: string; status?: string; tglSvc?: string; tanggalKunjungan?: string; alasanKendala?: string; keterangan?: string; mekanik?: string };
-type Matched = Row & { unit?: Unit; problem?: string; finalStatus?: UnitStatus | null };
+type Row = { nopol: string; nomorSPK?: string; noMesin?: string; status?: string; tglSvc?: string; tanggalKunjungan?: string; alasanKendala?: string; keterangan?: string; mekanik?: string; bengkel?: string };
+/** 'TETAP' = status servis tidak diubah (mis. hanya memindah cabang bengkel). */
+type TargetStatus = UnitStatus | 'TETAP';
+type Matched = Row & { unit?: Unit; problem?: string; finalStatus?: TargetStatus | null; branchId?: string | null };
+const normName = (s: unknown) => String(s ?? '').toLowerCase().replace(/[^a-z0-9]/g, '');
 
 const HEADER_MAP: Record<string, keyof Row> = {
   NOPOL: 'nopol', 'NO POLISI': 'nopol', 'NO. POLISI': 'nopol', 'PLAT': 'nopol', 'PLAT NOMOR': 'nopol', 'STNK NO POLISI': 'nopol',
@@ -18,6 +21,7 @@ const HEADER_MAP: Record<string, keyof Row> = {
   'TGL SERVICE EXEC': 'tglSvc', 'TGL SERVIS': 'tglSvc', 'TANGGAL SERVIS': 'tglSvc', 'TGL SVC': 'tglSvc',
   'TANGGAL KUNJUNGAN': 'tanggalKunjungan', 'TGL KUNJUNGAN': 'tanggalKunjungan',
   'ALASAN KENDALA': 'alasanKendala', KENDALA: 'alasanKendala', KETERANGAN: 'keterangan', MEKANIK: 'mekanik', 'NAMA MEKANIK': 'mekanik',
+  BENGKEL: 'bengkel', 'BENGKEL CABANG': 'bengkel', 'CABANG BENGKEL': 'bengkel', 'NAMA BENGKEL': 'bengkel', CABANG: 'bengkel',
 };
 
 const normStatus = (s?: string): UnitStatus | null => {
@@ -34,13 +38,14 @@ const normStatus = (s?: string): UnitStatus | null => {
  * Pencocokan dilakukan di perangkat dulu sehingga admin melihat hasilnya sebelum diproses.
  */
 export default function BulkStatusUpdate({ onClose, scopeUnits }: { onClose: () => void; scopeUnits?: Unit[] }) {
-  const { data, run } = useApp();
+  const { data, run, user } = useApp();
+  const ho = isHORole(user);
   const checklistItems = useChecklist();
   const [src, setSrc] = useState<'paste' | 'excel'>('paste');
   const [paste, setPaste] = useState('');
   const [fileRows, setFileRows] = useState<Row[]>([]);
   const [fileName, setFileName] = useState('');
-  const [defStatus, setDefStatus] = useState<UnitStatus>('SUDAH SERVIS');
+  const [defStatus, setDefStatus] = useState<TargetStatus>('SUDAH SERVIS');
   const [defDate, setDefDate] = useState(todayYMD());
   const [defAlasan, setDefAlasan] = useState('');
   const [defMekanik, setDefMekanik] = useState('');
@@ -69,16 +74,26 @@ export default function BulkStatusUpdate({ onClose, scopeUnits }: { onClose: () 
     if (r.noMesin) cands = cands.filter((u) => plateKey(u.noMesin) === plateKey(r.noMesin));
     if (cands.length > 1) { const a = cands.filter((u) => activeSpk.has(u.spkId || '')); if (a.length) cands = a; }
     if (cands.length > 1) { const b = cands.filter((u) => u.status === 'BELUM SERVIS'); if (b.length === 1) cands = b; }
-    const finalStatus = r.status ? normStatus(r.status) : defStatus;
+    const finalStatus: TargetStatus | null = r.status ? normStatus(r.status) : defStatus;
     if (!cands.length) return { ...r, problem: 'Tidak ditemukan', finalStatus };
     if (cands.length > 1) return { ...r, problem: `${cands.length} unit cocok (isi No. SPK)`, finalStatus };
     if (!finalStatus) return { ...r, unit: cands[0], problem: `Status "${r.status}" tidak dikenal`, finalStatus };
-    return { ...r, unit: cands[0], finalStatus };
-  }), [rows, byPlate, activeSpk, defStatus]);
+    // Kolom BENGKEL (Admin HO): nama/kode cabang dicocokkan longgar
+    let branchId: string | null | undefined;
+    if (ho && r.bengkel) {
+      const k = normName(r.bengkel);
+      const b = data.branches.find((x) => normName(x.branchName) === k || normName(x.branchCode) === k);
+      if (!b) return { ...r, unit: cands[0], problem: `Bengkel "${r.bengkel}" tidak dikenal`, finalStatus };
+      if (b.id !== cands[0].branchId) branchId = b.id;
+    }
+    return { ...r, unit: cands[0], finalStatus, branchId };
+  }), [rows, byPlate, activeSpk, defStatus, ho, data.branches]);
 
   const ok = matched.filter((m) => m.unit && !m.problem);
   const bad = matched.filter((m) => m.problem);
-  const unchanged = ok.filter((m) => m.unit!.status === m.finalStatus).length;
+  const unchanged = ok.filter((m) => (m.finalStatus === 'TETAP' || m.unit!.status === m.finalStatus) && m.branchId === undefined).length;
+  const branchChanges = ok.filter((m) => m.branchId !== undefined).length;
+  const toSend = ok.filter((m) => m.finalStatus !== 'TETAP' || m.branchId !== undefined);
   const needAlasan = ok.some((m) => m.finalStatus === 'TIDAK DAPAT DISERVIS' && !m.alasanKendala) && !defAlasan;
 
   const onFile = async (f: File) => {
@@ -98,6 +113,8 @@ export default function BulkStatusUpdate({ onClose, scopeUnits }: { onClose: () 
       if (o.tanggalKunjungan) o.tanggalKunjungan = parseDateToYYYYMMDD(o.tanggalKunjungan);
       out.push(o);
     }
+    // File tanpa kolom STATUS (mis. hanya memperbaiki BENGKEL): status default tidak diubah
+    if (!head.includes('status')) setDefStatus('TETAP');
     setFileRows(out); setFileName(f.name);
   };
 
@@ -114,9 +131,10 @@ export default function BulkStatusUpdate({ onClose, scopeUnits }: { onClose: () 
   const process = async () => {
     setBusy(true);
     const allChecklist = checklistItems.map((c) => c.itemName);
-    const items = ok.map((m) => ({
+    const items = toSend.map((m) => ({
       id: m.unit!.id,
-      status: m.finalStatus,
+      ...(m.branchId !== undefined ? { branchId: m.branchId } : {}),
+      status: m.finalStatus === 'TETAP' ? undefined : m.finalStatus,
       tglSvc: m.tglSvc || defDate,
       tanggalKunjungan: m.tanggalKunjungan || defDate,
       alasanKendala: m.alasanKendala || defAlasan || undefined,
@@ -135,8 +153,8 @@ export default function BulkStatusUpdate({ onClose, scopeUnits }: { onClose: () 
     <Modal open onClose={onClose} size="lg" title="Update Status Massal"
       footer={result ? <button className="btn-primary" onClick={onClose}>Selesai</button> : <>
         <button className="btn-secondary" onClick={onClose}>Batal</button>
-        <button className="btn-success" disabled={!ok.length || busy || needAlasan} onClick={process}>
-          {busy ? <Loader2 size={16} className="animate-spin" /> : <CheckCircle2 size={16} />}Proses {ok.length} unit
+        <button className="btn-success" disabled={!toSend.length || busy || needAlasan} onClick={process}>
+          {busy ? <Loader2 size={16} className="animate-spin" /> : <CheckCircle2 size={16} />}Proses {toSend.length} unit
         </button>
       </>}>
       {result ? (
@@ -168,14 +186,15 @@ export default function BulkStatusUpdate({ onClose, scopeUnits }: { onClose: () 
             <label className="flex cursor-pointer flex-col items-center justify-center rounded-2xl border-2 border-dashed border-slate-300 bg-slate-50/50 py-8 text-center transition hover:border-brand-400 hover:bg-brand-50/40">
               <FileSpreadsheet size={28} className="mb-1 text-slate-400" />
               <span className="text-sm font-semibold">{fileName || 'Pilih file Excel (.xlsx / .xls / .csv)'}</span>
-              <span className="text-xs text-slate-500">Minimal kolom NOPOL. Opsional: STATUS, NO SPK, NO MESIN, TGL SERVIS, TANGGAL KUNJUNGAN, ALASAN KENDALA, MEKANIK, KETERANGAN. File ekspor aplikasi juga bisa langsung dipakai.</span>
+              <span className="text-xs text-slate-500">Minimal kolom NOPOL. Opsional: STATUS, BENGKEL (pindah cabang, khusus Admin HO), NO SPK, NO MESIN, TGL SERVIS, TANGGAL KUNJUNGAN, ALASAN KENDALA, MEKANIK, KETERANGAN. File ekspor aplikasi juga bisa langsung dipakai.</span>
               <input type="file" accept=".xlsx,.xls,.csv" className="hidden" onChange={(e) => { if (e.target.files?.[0]) onFile(e.target.files[0]); e.target.value = ''; }} />
             </label>
           )}
 
           <div className="grid gap-3 rounded-2xl bg-slate-50 p-3 sm:grid-cols-2 lg:grid-cols-4">
             <Field label="Status (bila kolom STATUS kosong)">
-              <select className="input" value={defStatus} onChange={(e) => setDefStatus(e.target.value as UnitStatus)}>
+              <select className="input" value={defStatus} onChange={(e) => setDefStatus(e.target.value as TargetStatus)}>
+                <option value="TETAP">— Tidak diubah —</option>
                 <option value="SUDAH SERVIS">SUDAH SERVIS</option><option value="TIDAK DAPAT DISERVIS">GAGAL SERVIS</option><option value="BELUM SERVIS">BELUM SERVIS (reset)</option>
               </select>
             </Field>
@@ -195,20 +214,24 @@ export default function BulkStatusUpdate({ onClose, scopeUnits }: { onClose: () 
             <div>
               <div className="mb-2 flex flex-wrap gap-2 text-xs font-bold">
                 <span className="chip bg-emerald-100 text-emerald-700"><CheckCircle2 size={12} />{ok.length} siap diproses</span>
-                {unchanged > 0 && <span className="chip bg-slate-100 text-slate-600">{unchanged} status sudah sama</span>}
+                {branchChanges > 0 && <span className="chip bg-sky-100 text-sky-700">{branchChanges} pindah cabang bengkel</span>}
+                {unchanged > 0 && <span className="chip bg-slate-100 text-slate-600">{unchanged} tidak ada perubahan</span>}
                 {bad.length > 0 && <span className="chip bg-rose-100 text-rose-700"><AlertTriangle size={12} />{bad.length} bermasalah (dilewati)</span>}
               </div>
               <div className="max-h-72 overflow-auto rounded-xl border border-slate-200">
                 <table className="min-w-full text-xs">
-                  <thead className="sticky top-0 bg-slate-50"><tr>{['Nopol', 'SPK', 'Unit Mekaar', 'Status saat ini', 'Menjadi', 'Tanggal', 'Catatan'].map((h) => <th key={h} className="th">{h}</th>)}</tr></thead>
+                  <thead className="sticky top-0 bg-slate-50"><tr>{['Nopol', 'SPK', 'Unit Mekaar', 'Bengkel', 'Status saat ini', 'Menjadi', 'Tanggal', 'Catatan'].map((h) => <th key={h} className="th">{h}</th>)}</tr></thead>
                   <tbody>
                     {[...bad, ...ok].slice(0, 500).map((m, i) => (
                       <tr key={i} className={cls('border-t border-slate-100', m.problem && 'bg-rose-50/50')}>
                         <td className="td font-bold">{m.unit?.stnkNoPolisi || m.nopol}</td>
                         <td className="td">{m.unit?.nomorSPK || m.nomorSPK || '-'}</td>
                         <td className="td">{m.unit?.unitMekaar || '-'}</td>
+                        <td className="td">{m.branchId !== undefined
+                          ? <span><span className="text-slate-400 line-through">{m.unit?.branchName || '-'}</span> → <b className="text-sky-700">{data.branches.find((b) => b.id === m.branchId)?.branchName}</b></span>
+                          : m.unit?.branchName || '-'}</td>
                         <td className="td">{m.unit ? <StatusBadge status={m.unit.status} /> : '-'}</td>
-                        <td className="td">{m.finalStatus ? <StatusBadge status={m.finalStatus} /> : '-'}</td>
+                        <td className="td">{m.finalStatus && m.finalStatus !== 'TETAP' ? <StatusBadge status={m.finalStatus} /> : <span className="text-slate-400">tetap</span>}</td>
                         <td className="td">{m.finalStatus === 'SUDAH SERVIS' ? formatDateDDMMYYYY(m.tglSvc || defDate) : m.finalStatus === 'TIDAK DAPAT DISERVIS' ? formatDateDDMMYYYY(m.tanggalKunjungan || defDate) : ''}</td>
                         <td className="td">{m.problem ? <span className="inline-flex items-center gap-1 font-semibold text-rose-600"><XCircle size={12} />{m.problem}</span> : m.mekanik || m.keterangan || ''}</td>
                       </tr>

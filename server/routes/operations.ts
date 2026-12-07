@@ -1,7 +1,7 @@
 import { Router } from 'express';
 import { query, one, insert, update, exec, mapRow, uuid, now, bumpVersion, pick, withTx, type Conn } from '../db';
 import { authenticate, requireRoles, isHO, canAccessBranch, type AuthedRequest } from '../auth';
-import { ensureCabangPNM, ensureUnitMekaar } from '../masterMatch';
+import { ensureCabangPNM, ensureUnitMekaar, nameKey } from '../masterMatch';
 import { logActivity, notify, recalcSPK, normalizeDate, formatPlate, addMonthsYMD } from '../services';
 import type { User, UnitStatus } from '../../src/types';
 import extras from './extras';
@@ -404,6 +404,29 @@ r.post('/units/bulk-move', ADMINS, async (req: AuthedRequest, res) => {
   res.json({ moved });
 });
 
+/** Pindahkan unit ke cabang lain + catat riwayat. Mengembalikan false bila cabang sudah sama. */
+async function changeBranch(unit: any, bf: Awaited<ReturnType<typeof branchFields>>, u: User, note: string, c: Conn, t = now()) {
+  if ((unit.branchId || null) === bf.branchId) return false;
+  await update('units', 'id', unit.id, { ...bf, updatedBy: u.uid, updatedByName: u.displayName, updatedAt: t }, c);
+  await insert('service_logs', {
+    id: uuid(), unitId: unit.id, nomorSPK: unit.nomorSPK, stnkNoPolisi: unit.stnkNoPolisi, namaType: unit.namaType,
+    unitMekaar: unit.unitMekaar, area: unit.area, branchId: bf.branchId || unit.branchId, branchName: bf.branchName || unit.branchName,
+    statusBefore: unit.status, statusAfter: unit.status, action: 'CHANGE_BRANCH',
+    keterangan: `Cabang bengkel: ${unit.branchName || 'belum dialokasi'} → ${bf.branchName || 'belum dialokasi / bebas diambil'}${note ? ` (${note})` : ''}`,
+    updatedBy: u.uid, updatedByName: u.displayName, timestamp: t,
+  }, c);
+  Object.assign(unit, bf);
+  return true;
+}
+
+/** Cari cabang bengkel dari nama/kode (abaikan spasi, tanda baca & huruf besar). */
+async function findBranchByName(name: unknown, c?: Conn) {
+  const k = nameKey(name);
+  if (!k) return null;
+  const all = await query<any>('SELECT id, branchName, branchCode FROM master_branches', [], c);
+  return all.find((b) => nameKey(b.branchName) === k || nameKey(b.branchCode) === k) || null;
+}
+
 /**
  * Ubah Cabang Bengkel unit terpilih (Admin HO). branchId kosong = kembalikan ke "bebas diambil / belum dialokasi".
  * Riwayat: tiap unit dicatat di service_logs (CHANGE_BRANCH) dan audit trail.
@@ -423,15 +446,7 @@ r.post('/units/bulk-branch', HO, async (req: AuthedRequest, res) => {
     for (const id of ids) {
       const unit = await getUnit(id, c);
       if (!unit) continue;
-      if ((unit.branchId || null) === bf.branchId) { result.unchanged++; continue; }
-      await update('units', 'id', unit.id, { ...bf, updatedBy: u.uid, updatedByName: u.displayName, updatedAt: t }, c);
-      await insert('service_logs', {
-        id: uuid(), unitId: unit.id, nomorSPK: unit.nomorSPK, stnkNoPolisi: unit.stnkNoPolisi, namaType: unit.namaType,
-        unitMekaar: unit.unitMekaar, area: unit.area, branchId: bf.branchId || unit.branchId, branchName: bf.branchName || unit.branchName,
-        statusBefore: unit.status, statusAfter: unit.status, action: 'CHANGE_BRANCH',
-        keterangan: `Cabang bengkel: ${unit.branchName || 'belum dialokasi'} → ${bf.branchName || 'belum dialokasi / bebas diambil'}${note ? ` (${note})` : ''}`,
-        updatedBy: u.uid, updatedByName: u.displayName, timestamp: t,
-      }, c);
+      if (!(await changeBranch(unit, bf, u, note, c, t))) { result.unchanged++; continue; }
       spkIds.add(unit.spkId);
       result.updated++;
     }
@@ -481,6 +496,15 @@ r.post('/units/bulk-status', ADMINS, async (req: AuthedRequest, res) => {
         const spk = await one<any>('SELECT nomorSPK, isClosed, statusSPK FROM spks WHERE id = ?', [unit.spkId], c);
         if (spk && (spk.isClosed || spk.statusSPK === 'NON AKTIF')) { result.errors.push(`${label}: SPK ${spk.nomorSPK} sudah ${spk.statusSPK}`); continue; }
       }
+      // Kolom BENGKEL (khusus Admin HO): pindahkan cabang dulu, status boleh dikosongkan
+      let branchChanged = false;
+      if (isHO(u) && it.branchId !== undefined) {
+        const bf = await branchFields(it.branchId || null, c);
+        if (it.branchId && !bf.branchId) { result.errors.push(`${label}: cabang bengkel tidak ditemukan`); continue; }
+        branchChanged = await changeBranch(unit, bf, u, 'update massal', c);
+        if (branchChanged) spkIds.add(unit.spkId);
+      }
+      if (!it.status) { if (branchChanged) result.updated++; continue; }
       const status = String(it.status || '').toUpperCase().trim();
       const norm: UnitStatus | null =
         status.startsWith('SUDAH') ? 'SUDAH SERVIS' : status.startsWith('BELUM') ? 'BELUM SERVIS'
@@ -529,7 +553,14 @@ r.post('/units/bulk-update-data', HO, async (req: AuthedRequest, res) => {
         const um = await ensureUnitMekaar(it.unitMekaar, { ...it, cabangPNM: d.cabangPNM }, c);
         if (um) Object.assign(d, { unitMekaar: um.unitMekaarName, unitMekaarId: um.id });
       }
-      if (!Object.keys(d).length) continue;
+      let branchChanged = false;
+      if (it.branchName !== undefined && String(it.branchName).trim() !== '') {
+        const b = await findBranchByName(it.branchName, c);
+        if (!b) { result.notFound.push(`${unit.stnkNoPolisi} (bengkel "${it.branchName}" tidak dikenal)`); continue; }
+        branchChanged = await changeBranch(unit, await branchFields(b.id, c), u, 'update data via Excel', c);
+        if (branchChanged) await recalcSPK(unit.spkId, c);
+      }
+      if (!Object.keys(d).length) { if (branchChanged) result.updated++; continue; }
       await update('units', 'id', unit.id, { ...d, updatedBy: u.uid, updatedByName: u.displayName, updatedAt: now() }, c);
       result.updated++;
     }
