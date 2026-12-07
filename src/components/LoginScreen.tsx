@@ -1,3 +1,4 @@
+import { InstallAppButton } from './InstallApp';
 import { useEffect, useState } from 'react';
 import { MonitorPlay, LogIn, UserPlus } from 'lucide-react';
 import { useApp } from '../lib/store';
@@ -95,6 +96,7 @@ export default function LoginScreen({ onOpenPublic }: { onOpenPublic: () => void
         <button onClick={onOpenPublic} className="mx-auto mt-4 flex items-center gap-2 rounded-xl bg-white/5 px-4 py-2 text-sm font-semibold text-slate-300 ring-1 ring-white/10 hover:bg-white/10 hover:text-white">
           <MonitorPlay size={16} />Buka Public Dashboard (Layar TV)
         </button>
+        <div className="mt-4 lg:hidden"><InstallAppButton dark /></div>
         </div>
       </div>
     </div>
