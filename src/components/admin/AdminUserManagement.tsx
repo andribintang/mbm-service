@@ -4,6 +4,7 @@ import { useApp } from '../../lib/store';
 import { api } from '../../lib/api';
 import { cls, formatDateTime } from '../../lib/utils';
 import { ROLES, ROLE_LABEL, type Role, type User } from '../../types';
+import { ImportExcelButton, importFileName } from './ImportExcel';
 import { BulkBar, BulkBtn, ConfirmModal, DataTable, Field, IconBtn, Modal, NameCell, NamePreview, PageHeader, StackCell, StatTiles, Tabs } from '../ui';
 
 type Tab = 'ACTIVE' | 'PENDING_APPROVAL' | 'REJECTED' | 'INACTIVE';
@@ -64,7 +65,35 @@ export default function AdminUserManagement() {
   return (
     <div className={cls(selected.size > 0 && 'pb-20')}>
       <PageHeader title="Manajemen Pengguna" subtitle="Akun, role, cabang, dan persetujuan pendaftaran"
-        actions={<button className="btn-primary" onClick={() => setForm({ role: 'MEKANIK' })}><Plus size={16} />Tambah Pengguna</button>} />
+        actions={<>
+          <ImportExcelButton title="Pengguna" endpoint="users" keyField="email" existingKeys={all.map((u) => u.email)} templateName={importFileName('pengguna')}
+            guide={[
+              `Role: ${roles.map((r) => ROLE_LABEL[r]).join(' / ')}. Kosong = Mekanik untuk pengguna baru.`,
+              'Cabang diisi Kode Cabang atau Nama Cabang (lihat sheet "Cabang"). Kosong = HO / semua cabang.',
+              'Password awal hanya dipakai untuk pengguna baru (min. 6 karakter); password pengguna lama tidak diubah.',
+              'Akun yang diimpor langsung aktif.',
+            ]}
+            references={[
+              { sheet: 'Cabang', rows: data.branches.map((b) => ({ 'Kode Cabang': b.branchCode, 'Nama Cabang': b.branchName })) },
+              { sheet: 'Role', rows: roles.map((r) => ({ Role: ROLE_LABEL[r] })) },
+            ]}
+            validate={(d, isNew) => {
+              if (d.email && !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(d.email)) return 'Email tidak valid';
+              if (isNew && d.password && d.password.length < 6) return 'Password minimal 6 karakter';
+              if (d.role && !roles.some((r) => [r.toLowerCase(), ROLE_LABEL[r].toLowerCase()].includes(d.role.trim().toLowerCase()))) return `Role "${d.role}" tidak dikenal`;
+              if (d.branch && !data.branches.some((b) => [b.branchCode.toLowerCase(), b.branchName.toLowerCase()].includes(d.branch.trim().toLowerCase()))) return `Cabang "${d.branch}" tidak ditemukan`;
+              return null;
+            }}
+            columns={[
+              { key: 'displayName', label: 'Nama', required: true, example: 'Budi Santoso', aliases: ['nama lengkap'] },
+              { key: 'email', label: 'Email', required: true, example: 'budi@contoh.com', note: 'Unik. Dipakai untuk mencocokkan data lama.' },
+              { key: 'role', label: 'Role', example: 'Mekanik', aliases: ['jabatan'] },
+              { key: 'branch', label: 'Cabang', example: data.branches[0]?.branchCode || 'PTK', aliases: ['kode cabang', 'nama cabang', 'bengkel'], note: 'Kode atau nama cabang bengkel.' },
+              { key: 'phone', label: 'No. HP', example: '081234567890', aliases: ['hp', 'telepon', 'no hp'] },
+              { key: 'password', label: 'Password Awal', requiredNew: true, example: 'mbm12345', aliases: ['password'], note: 'Wajib untuk pengguna baru, min. 6 karakter.' },
+            ]} />
+          <button className="btn-primary" onClick={() => setForm({ role: 'MEKANIK' })}><Plus size={16} />Tambah Pengguna</button>
+        </>} />
 
       <StatTiles stats={[
         { label: 'Total Pengguna', value: all.length, icon: <Users size={18} />, tone: 'bg-slate-100 text-slate-700' },

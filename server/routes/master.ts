@@ -1,6 +1,6 @@
 import { Router } from 'express';
 import bcrypt from 'bcryptjs';
-import { query, one, insert, update, exec, mapRow, uuid, now, bumpVersion, pick } from '../db';
+import { query, one, insert, update, exec, mapRow, uuid, now, bumpVersion, pick, withTx } from '../db';
 import { authenticate, requireRoles, isSuper, type AuthedRequest } from '../auth';
 import { logActivity } from '../services';
 
@@ -10,7 +10,7 @@ r.use(authenticate);
 const HO = requireRoles('SUPER_ADMIN', 'ADMIN_HO');
 
 /** Factory CRUD sederhana untuk tabel master. */
-function crud(path: string, table: string, fields: string[], label: string, nameField: string, required: string[], bulkFields: string[]) {
+function crud(path: string, table: string, fields: string[], label: string, nameField: string, required: string[], bulkFields: string[], keyField: string) {
   r.post(`/${path}`, HO, async (req: AuthedRequest, res) => {
     const data = pick<any>(req.body, fields);
     for (const f of required) if (!String(data[f] ?? '').trim()) return res.status(400).json({ error: `${f} wajib diisi.` });
@@ -68,6 +68,67 @@ function crud(path: string, table: string, fields: string[], label: string, name
     res.json({ ok: true });
   });
 
+  // Impor Excel: baris dicocokkan lewat keyField. Sel kosong = nilai lama dipertahankan.
+  r.post(`/${path}/import`, HO, async (req: AuthedRequest, res) => {
+    const input: any[] = Array.isArray(req.body?.rows) ? req.body.rows.slice(0, 2000) : [];
+    const updateExisting = req.body?.updateExisting !== false;
+    if (!input.length) return res.status(400).json({ error: 'File tidak berisi data.' });
+    const errors: { row: number; error: string }[] = [];
+    let created = 0, updated = 0, skipped = 0;
+    const seen = new Set<string>();
+    const t = now();
+    await withTx(async (conn) => {
+      const existing = new Map<string, any>((await query<any>(`SELECT * FROM ${table}`, [], conn)).map((x) => [String(x[keyField]).trim().toLowerCase(), x]));
+      const pnmSet = new Set((await query<any>('SELECT cabangPNM FROM master_cabang_pnm', [], conn)).map((x) => String(x.cabangPNM).trim().toLowerCase()));
+      for (let i = 0; i < input.length; i++) {
+        const rowNo = Number(input[i]?.__row) || i + 2;
+        const data: any = {};
+        for (const f of fields) {
+          const v = input[i]?.[f];
+          if (v !== undefined && v !== null && String(v).trim() !== '') data[f] = String(v).trim();
+        }
+        const st = String(input[i]?.isActive ?? '').trim().toLowerCase();
+        if (st) data.isActive = !/^(0|false|non|tidak|nonaktif|inactive)/.test(st);
+        const missing = required.filter((f) => !data[f]);
+        if (missing.length) { errors.push({ row: rowNo, error: `${missing.join(', ')} wajib diisi` }); continue; }
+        const key = String(data[keyField]).toLowerCase();
+        if (seen.has(key)) { errors.push({ row: rowNo, error: `${data[keyField]} muncul lebih dari sekali di file` }); continue; }
+        seen.add(key);
+        // Unit Mekaar: cabang PNM baru otomatis ditambahkan ke master
+        if (table === 'master_unit_mekaar' && data.cabangPNM && !pnmSet.has(data.cabangPNM.toLowerCase())) {
+          await insert('master_cabang_pnm', { id: uuid(), cabangPNM: data.cabangPNM, isActive: true, createdByName: req.user!.displayName, createdAt: t, updatedAt: t }, conn);
+          pnmSet.add(data.cabangPNM.toLowerCase());
+        }
+        const ex = existing.get(key);
+        try {
+          if (ex) {
+            if (!updateExisting) { skipped++; continue; }
+            await update(table, 'id', ex.id, { ...data, updatedAt: t }, conn);
+            if (table === 'master_branches' && data.branchName && data.branchName !== ex.branchName) {
+              await exec('UPDATE units SET branchName = ?, bengkel = ? WHERE branchId = ?', [data.branchName, data.branchName, ex.id], conn);
+              await exec('UPDATE users SET branchName = ? WHERE branchId = ?', [data.branchName, ex.id], conn);
+              await exec('UPDATE spks SET branchName = ? WHERE branchId = ?', [data.branchName, ex.id], conn);
+            }
+            updated++;
+          } else {
+            const row: any = { id: uuid(), isActive: true, ...data, createdAt: t, updatedAt: t };
+            if (table === 'master_cabang_pnm') row.createdByName = req.user!.displayName;
+            await insert(table, row, conn);
+            existing.set(key, row);
+            created++;
+          }
+        } catch (e: any) {
+          if (e?.code === 'ER_DUP_ENTRY') errors.push({ row: rowNo, error: `${label} dengan nama/kode yang sama sudah ada` });
+          else if (e?.code === 'ER_DATA_TOO_LONG') errors.push({ row: rowNo, error: 'Isian terlalu panjang' });
+          else throw e;
+        }
+      }
+    });
+    await logActivity(req.user!, 'IMPORT', table, null, `Impor Excel ${label}: ${created} baru, ${updated} diperbarui, ${skipped} dilewati, ${errors.length} gagal`);
+    if (created || updated) await bumpVersion();
+    res.json({ ok: true, created, updated, skipped, errors });
+  });
+
   /** Ambil daftar id dari body (maks. 1000) */
   const idsOf = (body: any): string[] =>
     Array.isArray(body?.ids) ? [...new Set(body.ids.map((x: any) => String(x)).filter(Boolean))].slice(0, 1000) as string[] : [];
@@ -120,10 +181,10 @@ function crud(path: string, table: string, fields: string[], label: string, name
 }
 
 crud('branches', 'master_branches', ['branchCode', 'branchName', 'region', 'area', 'address', 'picName', 'picPhone'], 'Cabang Bengkel', 'branchName', ['branchCode', 'branchName'],
-  ['region', 'area', 'address', 'picName', 'picPhone']);
-crud('cabang-pnm', 'master_cabang_pnm', ['cabangPNM', 'notes'], 'Cabang PNM', 'cabangPNM', ['cabangPNM'], ['notes']);
+  ['region', 'area', 'address', 'picName', 'picPhone'], 'branchCode');
+crud('cabang-pnm', 'master_cabang_pnm', ['cabangPNM', 'notes'], 'Cabang PNM', 'cabangPNM', ['cabangPNM'], ['notes'], 'cabangPNM');
 crud('unit-mekaar', 'master_unit_mekaar', ['unitMekaarName', 'cabangPNM', 'area', 'region', 'picMekaar', 'contactPerson'], 'Unit Mekaar', 'unitMekaarName', ['unitMekaarName'],
-  ['cabangPNM', 'area', 'region', 'picMekaar', 'contactPerson']);
+  ['cabangPNM', 'area', 'region', 'picMekaar', 'contactPerson'], 'unitMekaarName');
 
 // ---------- MANAJEMEN PENGGUNA ----------
 const userFields = ['displayName', 'email', 'role', 'branchId', 'phone'];
@@ -319,6 +380,77 @@ r.post('/users/bulk-delete', requireRoles('SUPER_ADMIN'), async (req: AuthedRequ
   await logActivity(req.user!, 'BULK_DELETE_USER', 'users', null, `Hapus massal ${rows.length} pengguna: ${namesOf(rows)}`);
   await bumpVersion();
   res.json({ ok: true, deleted: rows.length, skipped });
+});
+
+// Impor pengguna dari Excel (dicocokkan lewat email)
+const ROLE_ALIASES: Record<string, string> = {
+  'super admin': 'SUPER_ADMIN', super_admin: 'SUPER_ADMIN', 'admin ho': 'ADMIN_HO', admin_ho: 'ADMIN_HO', admin: 'ADMIN_HO',
+  'admin cabang': 'ADMIN_CABANG', admin_cabang: 'ADMIN_CABANG', mekanik: 'MEKANIK', mechanic: 'MEKANIK',
+};
+r.post('/users/import', HO, async (req: AuthedRequest, res) => {
+  const input: any[] = Array.isArray(req.body?.rows) ? req.body.rows.slice(0, 1000) : [];
+  const updateExisting = req.body?.updateExisting !== false;
+  if (!input.length) return res.status(400).json({ error: 'File tidak berisi data.' });
+  const errors: { row: number; error: string }[] = [];
+  let created = 0, updated = 0, skipped = 0;
+  const branches = await query<any>('SELECT * FROM master_branches');
+  const findBranch = (v: string) => {
+    const k = v.trim().toLowerCase();
+    return branches.find((b) => String(b.branchCode).toLowerCase() === k || String(b.branchName).toLowerCase() === k);
+  };
+  const existing = new Map<string, any>((await query<any>('SELECT * FROM users')).map((u) => [String(u.email).toLowerCase(), u]));
+  const seen = new Set<string>();
+  const t = now();
+  for (let i = 0; i < input.length; i++) {
+    const x = input[i] || {};
+    const rowNo = Number(x.__row) || i + 2;
+    const str = (k: string) => String(x[k] ?? '').trim();
+    const email = str('email').toLowerCase();
+    const displayName = str('displayName');
+    if (!email || !displayName) { errors.push({ row: rowNo, error: 'Nama dan email wajib diisi' }); continue; }
+    if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) { errors.push({ row: rowNo, error: `Email "${email}" tidak valid` }); continue; }
+    if (seen.has(email)) { errors.push({ row: rowNo, error: `${email} muncul lebih dari sekali di file` }); continue; }
+    seen.add(email);
+    let role: string | undefined;
+    if (str('role')) {
+      role = ROLE_ALIASES[str('role').toLowerCase()] || (['SUPER_ADMIN', 'ADMIN_HO', 'ADMIN_CABANG', 'MEKANIK'].includes(str('role').toUpperCase()) ? str('role').toUpperCase() : undefined);
+      if (!role) { errors.push({ row: rowNo, error: `Role "${str('role')}" tidak dikenal` }); continue; }
+      const gErr = guardRole(req.user, role);
+      if (gErr) { errors.push({ row: rowNo, error: gErr }); continue; }
+    }
+    let branch: any = undefined;
+    if (str('branch')) {
+      branch = findBranch(str('branch'));
+      if (!branch) { errors.push({ row: rowNo, error: `Cabang "${str('branch')}" tidak ditemukan` }); continue; }
+    }
+    const bi = branch ? { branchId: branch.id, branchName: branch.branchName, area: branch.area ?? null, region: branch.region ?? null } : {};
+    const ex = existing.get(email);
+    if (ex) {
+      if (!updateExisting) { skipped++; continue; }
+      if (ex.uid === req.user!.uid) { errors.push({ row: rowNo, error: 'Akun Anda sendiri tidak diubah lewat impor' }); continue; }
+      if (ex.role === 'SUPER_ADMIN' && !isSuper(req.user)) { errors.push({ row: rowNo, error: 'Tidak dapat mengubah Super Admin' }); continue; }
+      const data: any = { displayName, ...bi, updatedAt: t };
+      if (role) data.role = role;
+      if (str('phone')) data.phone = str('phone');
+      await update('users', 'uid', ex.uid, data);
+      updated++;
+    } else {
+      const pw = str('password');
+      if (pw.length < 6) { errors.push({ row: rowNo, error: 'Password awal wajib diisi (min. 6 karakter) untuk pengguna baru' }); continue; }
+      const uid = uuid();
+      await insert('users', {
+        uid, displayName, email, role: role || 'MEKANIK', phone: str('phone') || null,
+        branchId: null, branchName: null, area: null, region: null, ...bi,
+        passwordHash: await bcrypt.hash(pw, 10), isActive: true, accountStatus: 'ACTIVE',
+        approvedAt: t, approvedBy: req.user!.displayName, createdAt: t, updatedAt: t,
+      });
+      existing.set(email, { uid, email });
+      created++;
+    }
+  }
+  await logActivity(req.user!, 'IMPORT_USERS', 'users', null, `Impor Excel pengguna: ${created} baru, ${updated} diperbarui, ${skipped} dilewati, ${errors.length} gagal`);
+  if (created || updated) await bumpVersion();
+  res.json({ ok: true, created, updated, skipped, errors });
 });
 
 // ---------- TEMPLATE MAPPING IMPOR ----------
