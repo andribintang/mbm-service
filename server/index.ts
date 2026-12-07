@@ -30,7 +30,16 @@ async function main() {
   if (isProd) {
     const candidates = [path.resolve(process.cwd(), 'dist/client'), path.resolve(__dirname, 'client')];
     const clientDir = candidates.find((p) => fs.existsSync(path.join(p, 'index.html')))!;
-    app.use(express.static(clientDir, { maxAge: '7d', index: false }));
+    app.use(express.static(clientDir, {
+      maxAge: '7d',
+      index: false,
+      setHeaders: (res, file) => {
+        // Service worker & manifest harus selalu dicek ulang agar update aplikasi terpasang di HP mekanik
+        const base = path.basename(file);
+        if (base === 'sw.js' || base === 'manifest.webmanifest') res.setHeader('Cache-Control', 'no-cache');
+        if (base === 'manifest.webmanifest') res.setHeader('Content-Type', 'application/manifest+json');
+      },
+    }));
     app.get(/.*/, (_req, res) => {
       res.setHeader('Cache-Control', 'no-cache');
       res.sendFile(path.join(clientDir, 'index.html'));

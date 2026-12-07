@@ -1,3 +1,4 @@
+import { InstallAppBanner, InstallAppButton } from '../InstallApp';
 import { useMemo, useRef, useState } from 'react';
 import {
   Home, FileText, ScanLine, History, User as UserIcon, ChevronLeft, Camera, ImageUp, Search, CheckCircle2, XCircle, Phone,
@@ -18,7 +19,8 @@ type Screen =
   | { name: 'register'; plate?: string };
 
 export default function MechanicApp() {
-  const [stack, setStack] = useState<Screen[]>([{ name: 'home' }]);
+  // Pintasan ikon aplikasi (tekan lama ikon → "Scan Plat") membuka /?screen=scan
+  const [stack, setStack] = useState<Screen[]>(() => [new URLSearchParams(window.location.search).get('screen') === 'scan' ? { name: 'scan' } : { name: 'home' }]);
   const cur = stack[stack.length - 1];
   const push = (s: Screen) => setStack((st) => [...st, s]);
   const back = () => setStack((st) => (st.length > 1 ? st.slice(0, -1) : st));
@@ -117,6 +119,7 @@ function MechanicHome({ go, tab }: { go: (s: Screen) => void; tab: (s: Screen) =
           <div className="flex-1"><div className="font-bold">Daftarkan Motor Baru</div><div className="text-xs text-slate-500">Plat tidak ada di SPK? Daftarkan di sini</div></div>
           <ChevronRight className="text-slate-300" />
         </button>
+        <InstallAppBanner />
         <MyRequests go={go} />
         <div className="grid grid-cols-2 gap-3">
           <button onClick={() => tab({ name: 'spks' })} className="card p-4 text-left"><FileText className="mb-2 text-brand-700" /><b>Daftar SPK</b><div className="text-xs text-slate-500">{data.spks.length} SPK</div></button>
@@ -447,6 +450,7 @@ function MechanicProfile() {
         </div>
         <button className="btn-secondary w-full py-3" onClick={() => setEdit(true)}><UserIcon size={16} />Ubah Profil & Password</button>
         {wa && <a className="btn-success w-full py-3" href={waLink(wa, `Halo Admin HO, saya ${user!.displayName} (${user!.branchName || ''}) butuh bantuan.`)} target="_blank" rel="noreferrer"><MessageCircle size={16} />Bantuan Admin HO (WhatsApp)</a>}
+        <InstallAppButton />
         <button className="btn-danger w-full py-3" onClick={logout}><LogOut size={16} />Keluar</button>
       </div>
       {edit && <ProfileModal onClose={() => setEdit(false)} />}

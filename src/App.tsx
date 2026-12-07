@@ -6,6 +6,7 @@ import LoginScreen from './components/LoginScreen';
 const PublicDashboard = lazy(() => import('./components/PublicDashboard'));
 const AdminApp = lazy(() => import('./components/admin/AdminApp'));
 const MechanicApp = lazy(() => import('./components/mechanic/MechanicApp'));
+const InstallPage = lazy(() => import('./components/InstallApp'));
 
 const Splash = () => (
   <div className="flex h-full flex-col items-center justify-center gap-3 text-slate-400">
@@ -19,12 +20,16 @@ const isPublicRoute = () => {
   return window.location.pathname.startsWith('/dashboard/public') || p.get('page') === 'public-dashboard' || p.get('mode') === 'public';
 };
 
+// Link yang dibagikan ke mekanik: https://<domain>/install
+const isInstallRoute = () => window.location.pathname.replace(/\/+$/, '') === '/install';
+
 export default function App() {
   const { user, authReady } = useApp();
   const [publicMode, setPublicMode] = useState(isPublicRoute());
+  const [installMode, setInstallMode] = useState(isInstallRoute());
 
   useEffect(() => {
-    const h = () => setPublicMode(isPublicRoute());
+    const h = () => { setPublicMode(isPublicRoute()); setInstallMode(isInstallRoute()); };
     window.addEventListener('popstate', h);
     return () => window.removeEventListener('popstate', h);
   }, []);
@@ -32,8 +37,10 @@ export default function App() {
   const go = (path: string) => {
     window.history.pushState({}, '', path);
     setPublicMode(isPublicRoute());
+    setInstallMode(isInstallRoute());
   };
 
+  if (installMode) return <Suspense fallback={<Splash />}><InstallPage onLogin={() => go('/')} /></Suspense>;
   if (publicMode) return <Suspense fallback={<Splash />}><PublicDashboard onExit={() => go('/')} /></Suspense>;
   if (!authReady) return <Splash />;
   if (!user) return <LoginScreen onOpenPublic={() => go('/dashboard/public')} />;
