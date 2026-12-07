@@ -32,6 +32,34 @@ export function formatDateDDMMYYYY(ymd?: string | null) {
   return m ? `${m[3]}/${m[2]}/${m[1]}` : ymd;
 }
 
+/** Tambah n bulan ke YYYY-MM-DD; tanggal dipotong ke akhir bulan (31 Jan + 1 bln = 28/29 Feb). */
+export function addMonthsYMD(ymd: string | null | undefined, n: number) {
+  const m = String(ymd || '').match(/^(\d{4})-(\d{2})-(\d{2})/);
+  if (!m) return '';
+  const idx = Number(m[1]) * 12 + Number(m[2]) - 1 + n;
+  const y = Math.floor(idx / 12), mo = (idx % 12) + 1;
+  const last = new Date(Date.UTC(y, mo, 0)).getUTCDate();
+  return `${y}-${String(mo).padStart(2, '0')}-${String(Math.min(Number(m[3]), last)).padStart(2, '0')}`;
+}
+
+/** Pilihan masa berlaku SPK (bulan). */
+export const MASA_BERLAKU_OPTIONS = [1, 2, 3, 4, 5, 6];
+export const DEFAULT_MASA_BERLAKU = 3;
+
+/** Jumlah bulan bila `end` tepat = `start` + n bulan (1–6), selain itu null. */
+export function masaBerlakuBulan(start?: string | null, end?: string | null) {
+  if (!start || !end) return null;
+  return MASA_BERLAKU_OPTIONS.find((n) => addMonthsYMD(start, n) === end) ?? null;
+}
+
+/** Sisa hari sampai tanggal YYYY-MM-DD (negatif = sudah lewat). */
+export function daysUntil(ymd?: string | null) {
+  if (!ymd) return null;
+  const [y, mo, d] = ymd.slice(0, 10).split('-').map(Number);
+  const t = new Date();
+  return Math.round((Date.UTC(y, mo - 1, d) - Date.UTC(t.getFullYear(), t.getMonth(), t.getDate())) / 86400000);
+}
+
 const BULAN = ['Jan', 'Feb', 'Mar', 'Apr', 'Mei', 'Jun', 'Jul', 'Agu', 'Sep', 'Okt', 'Nov', 'Des'];
 /** YYYY-MM-DD -> "1 Des 2026" (tanpa objek Date agar tidak bergeser timezone) */
 export function formatLocalDateID(ymd?: string | null) {

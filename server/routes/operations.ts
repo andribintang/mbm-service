@@ -2,7 +2,7 @@ import { Router } from 'express';
 import { query, one, insert, update, exec, mapRow, uuid, now, bumpVersion, pick, withTx, type Conn } from '../db';
 import { authenticate, requireRoles, isHO, canAccessBranch, type AuthedRequest } from '../auth';
 import { ensureCabangPNM, ensureUnitMekaar } from '../masterMatch';
-import { logActivity, notify, recalcSPK, normalizeDate, formatPlate } from '../services';
+import { logActivity, notify, recalcSPK, normalizeDate, formatPlate, addMonthsYMD } from '../services';
 import type { User, UnitStatus } from '../../src/types';
 import extras from './extras';
 
@@ -101,7 +101,9 @@ function httpErr(res: any, e: any) {
 }
 
 // ---------- SPK ----------
-const SPK_FIELDS = ['nomorSPK', 'tanggalSPK', 'tanggalKunjungan', 'masaBerlaku', 'region', 'area', 'branchId', 'picBengkel'];
+const SPK_FIELDS = ['nomorSPK', 'tanggalSPK', 'tanggalKunjungan', 'masaBerlaku', 'branchId', 'picBengkel'];
+/** Masa berlaku dalam bulan (1–6) atau null. */
+const bulanOf = (v: unknown) => { const n = Math.round(Number(v)); return n >= 1 && n <= 6 ? n : null; };
 
 r.post('/spks', HO, async (req: AuthedRequest, res) => {
   const d = pick<any>(req.body, SPK_FIELDS);
@@ -135,6 +137,22 @@ r.put('/spks/:id', HO, async (req: AuthedRequest, res) => {
   await logActivity(req.user!, 'UPDATE_SPK', 'spks', id, `Mengubah SPK ${before.nomorSPK}`, before, d);
   await bumpVersion();
   res.json({ ok: true });
+});
+
+r.post('/spks/:id/extend', HO, async (req: AuthedRequest, res) => {
+  const id = String(req.params.id);
+  const spk = await one<any>('SELECT * FROM spks WHERE id = ? AND isDeleted = 0', [id]);
+  if (!spk) return res.status(404).json({ error: 'SPK tidak ditemukan.' });
+  const bulan = bulanOf(req.body?.months);
+  if (!bulan) return res.status(400).json({ error: 'Pilih perpanjangan 1–6 bulan.' });
+  const base = spk.masaBerlaku || spk.tanggalSPK;
+  if (!base) return res.status(400).json({ error: 'Isi Tanggal SPK terlebih dahulu.' });
+  const masaBerlaku = addMonthsYMD(base, bulan);
+  await update('spks', 'id', id, { masaBerlaku, updatedAt: now() });
+  await logActivity(req.user!, 'EXTEND_SPK', 'spks', id, `Memperpanjang SPK ${spk.nomorSPK} ${bulan} bulan: ${spk.masaBerlaku || '-'} → ${masaBerlaku}`,
+    { masaBerlaku: spk.masaBerlaku }, { masaBerlaku });
+  await bumpVersion();
+  res.json({ ok: true, masaBerlaku });
 });
 
 r.post('/spks/:id/status', HO, async (req: AuthedRequest, res) => {
@@ -442,12 +460,13 @@ r.post('/import', HO, async (req: AuthedRequest, res) => {
 
   const spkId = await withTx(async (c) => {
     let spk = await one<any>('SELECT * FROM spks WHERE nomorSPK = ?', [nomorSPK], c);
+    const tglSPK = normalizeDate(spkIn.tanggalSPK) || null;
+    const bulan = bulanOf(spkIn.masaBerlakuBulan);
     const header = {
-      tanggalSPK: normalizeDate(spkIn.tanggalSPK) || null,
-      masaBerlaku: normalizeDate(spkIn.masaBerlaku) || null,
+      tanggalSPK: tglSPK,
+      // Tanggal kedaluwarsa = tanggal SPK + masa berlaku (bulan)
+      masaBerlaku: (bulan && tglSPK ? addMonthsYMD(tglSPK, bulan) : normalizeDate(spkIn.masaBerlaku)) || null,
       tanggalKunjungan: normalizeDate(spkIn.tanggalKunjungan) || null,
-      region: spkIn.region || null,
-      area: spkIn.area || null,
       picBengkel: spkIn.picBengkel || null,
     };
     if (!spk) {
@@ -457,7 +476,8 @@ r.post('/import', HO, async (req: AuthedRequest, res) => {
       summary.spkCreated = true;
     } else {
       const patch: any = { updatedAt: t };
-      for (const [k, v] of Object.entries(header)) if (v) patch[k] = v;
+      // SPK lama: tanggal hanya diisi bila masih kosong (perpanjangan lewat tombol Perpanjang)
+      for (const [k, v] of Object.entries(header)) if (v && (!spk[k] || spk.isDeleted)) patch[k] = v;
       if (spk.isDeleted) Object.assign(patch, { isDeleted: false, deletedAt: null, deletedBy: null, isClosed: false, statusSPK: 'BELUM DIMULAI' });
       await update('spks', 'id', spk.id, patch, c);
     }
@@ -488,7 +508,6 @@ r.post('/import', HO, async (req: AuthedRequest, res) => {
         noRangka: String(raw.noRangka ?? '').toUpperCase().trim(),
         namaType: raw.namaType || null, tahunPembuatan: raw.tahunPembuatan ? String(raw.tahunPembuatan).slice(0, 10) : null,
         ...bf, picBengkel: raw.picBengkel || null, noTelp: raw.noTelp ? String(raw.noTelp) : null,
-        region: raw.region || spkIn.region || null, area: raw.area || spkIn.area || null,
         unitMekaar: um?.unitMekaarName ?? null, unitMekaarId: um?.id ?? null, cabangPNM: pnm || um?.cabangPNM || null,
         picMekaar: raw.picMekaar || null, contactPerson: raw.contactPerson ? String(raw.contactPerson) : null,
         tglLastService: normalizeDate(raw.tglLastService) || null, alamat: raw.alamat || null,

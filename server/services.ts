@@ -132,6 +132,16 @@ export function normalizeDate(v: unknown): string {
   return '';
 }
 
+/** Tambah n bulan ke YYYY-MM-DD; tanggal dipotong ke akhir bulan. */
+export function addMonthsYMD(ymd: string | null | undefined, n: number): string {
+  const m = String(ymd || '').match(/^(\d{4})-(\d{2})-(\d{2})/);
+  if (!m) return '';
+  const idx = Number(m[1]) * 12 + Number(m[2]) - 1 + n;
+  const y = Math.floor(idx / 12), mo = (idx % 12) + 1;
+  const last = new Date(Date.UTC(y, mo, 0)).getUTCDate();
+  return `${y}-${String(mo).padStart(2, '0')}-${String(Math.min(Number(m[3]), last)).padStart(2, '0')}`;
+}
+
 export const normPlate = (s: unknown) => String(s ?? '').toUpperCase().replace(/[^A-Z0-9]/g, '');
 export const formatPlate = (s: unknown) => {
   const p = normPlate(s);
