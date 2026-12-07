@@ -163,6 +163,8 @@ export interface SPK {
   branchId?: string | null;
   branchName?: string | null;
   assignedBranches: string[];
+  /** Bengkel yang ditugaskan: unit tanpa cabang bebas diambil bengkel-bengkel ini (servis pertama = pemilik). */
+  poolBranches?: string[];
   picBengkel?: string | null;
   totalUnit: number;
   totalSudahServis: number;

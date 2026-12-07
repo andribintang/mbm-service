@@ -79,9 +79,11 @@ export async function recalcSPK(spkId: string, conn: Conn = pool) {
   const sudah = rows.filter((r) => r.status === 'SUDAH SERVIS').length;
   const gagal = rows.filter((r) => r.status === 'TIDAK DAPAT DISERVIS').length;
   const belum = total - sudah - gagal;
-  const unassigned = rows.filter((r) => !r.branchId).length;
   const pct = total ? Math.round(((sudah + gagal) / total) * 10000) / 100 : 0;
-  const branches = Array.from(new Set(rows.map((r) => r.branchId).filter(Boolean)));
+  // Cabang SPK = bengkel yang ditugaskan + bengkel pemilik unit
+  const assigned = (await query<any>('SELECT branchId FROM spk_branches WHERE spkId = ?', [spkId], conn)).map((x) => x.branchId);
+  const branches = Array.from(new Set([...assigned, ...rows.map((r) => r.branchId).filter(Boolean)]));
+  const unassigned = rows.filter((r) => !r.branchId && !assigned.length).length;
 
   let status: string;
   if (spk.isClosed) status = 'CLOSED';

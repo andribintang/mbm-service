@@ -120,6 +120,15 @@ r.get('/public/dashboard', async (_req, res) => {
   res.json({ spks, units, branches, settings, version: await getVersion(), serverTime: new Date().toISOString() });
 });
 
+/** Tambahkan poolBranches (bengkel yang ditugaskan, tabel spk_branches) ke tiap SPK. */
+async function withPool(spks: any[]) {
+  if (!spks.length) return spks;
+  const rows = await query<any>('SELECT spkId, branchId FROM spk_branches WHERE spkId IN (?)', [spks.map((x) => x.id)]);
+  const m = new Map<string, string[]>();
+  rows.forEach((r) => m.set(r.spkId, [...(m.get(r.spkId) || []), r.branchId]));
+  return spks.map((x) => ({ ...x, poolBranches: m.get(x.id) || [] }));
+}
+
 // ---------- DATA UTAMA (ter-scope per role/cabang) ----------
 r.get('/data', authenticate, async (req: AuthedRequest, res) => {
   const u = req.user!;
@@ -129,13 +138,16 @@ r.get('/data', authenticate, async (req: AuthedRequest, res) => {
   const spks = ho
     ? await query('SELECT * FROM spks WHERE isDeleted = 0 ORDER BY createdAt DESC')
     : await query(
-        `SELECT * FROM spks WHERE isDeleted = 0 AND (branchId = ? OR id IN (SELECT DISTINCT spkId FROM units WHERE branchId = ? AND isDeleted = 0))
+        `SELECT * FROM spks WHERE isDeleted = 0 AND (branchId = ? OR id IN (SELECT DISTINCT spkId FROM units WHERE branchId = ? AND isDeleted = 0)
+           OR id IN (SELECT spkId FROM spk_branches WHERE branchId = ?))
          ORDER BY createdAt DESC`,
-        [bid, bid],
+        [bid, bid, bid],
       );
   const units = ho
     ? await query('SELECT u.* FROM units u JOIN spks s ON s.id = u.spkId WHERE u.isDeleted = 0 AND s.isDeleted = 0')
-    : await query('SELECT u.* FROM units u JOIN spks s ON s.id = u.spkId WHERE u.isDeleted = 0 AND s.isDeleted = 0 AND u.branchId = ?', [bid]);
+    // Unit milik cabang + unit belum diambil di SPK yang ditugaskan ke cabang ini
+    : await query(`SELECT u.* FROM units u JOIN spks s ON s.id = u.spkId WHERE u.isDeleted = 0 AND s.isDeleted = 0
+        AND (u.branchId = ? OR (u.branchId IS NULL AND u.spkId IN (SELECT spkId FROM spk_branches WHERE branchId = ?)))`, [bid, bid]);
   const branches = await query('SELECT * FROM master_branches ORDER BY branchName');
   const cabangPnm = await query('SELECT * FROM master_cabang_pnm ORDER BY cabangPNM');
   const unitMekaar = await query('SELECT * FROM master_unit_mekaar ORDER BY unitMekaarName');
@@ -161,7 +173,7 @@ r.get('/data', authenticate, async (req: AuthedRequest, res) => {
   const extras = await loadExtras(u);
 
   res.json({
-    spks: mapRows(spks),
+    spks: await withPool(mapRows(spks)),
     units: mapRows(units),
     branches: mapRows(branches),
     cabangPnm: mapRows(cabangPnm),

@@ -85,7 +85,8 @@ function SPKDetailModal({ spk, onClose, onEdit }: { spk: SPK; onClose: () => voi
         <Info label="Berlaku s/d" value={<Expiry spk={spk} />} />
         <Info label="Unit" value={`${spk.totalUnit} (${spk.totalSudahServis} sudah · ${spk.totalTidakDapatDiservis} gagal · ${spk.totalBelumServis} belum)`} />
         <Info label="Progres" value={`${spk.completionPercentage}%`} />
-        <Info label="Belum dialokasi" value={String(spk.unassignedCount)} />
+        <Info label="Bengkel ditugaskan" value={(spk.poolBranches || []).map((id) => data.branches.find((b) => b.id === id)?.branchName).filter(Boolean).join(', ') || '-'} />
+        <Info label={spk.poolBranches?.length ? 'Belum diambil' : 'Belum dialokasi'} value={String(units.filter((u) => !u.branchId).length)} />
         {spk.closedBy && <Info label="Ditutup" value={`${spk.closedBy}${spk.closeNotes ? ' · ' + spk.closeNotes : ''}`} />}
       </div>
       {ho && (
@@ -164,9 +165,9 @@ const Info = ({ label, value }: { label: string; value: ReactNode }) => (
 function SPKFormModal({ spk, onClose }: { spk?: SPK; onClose: () => void }) {
   const { data, run } = useApp();
   const [f, setF] = useState<any>(() => {
-    if (!spk) { const t = todayYMD(); return { tanggalSPK: t, bulan: DEFAULT_MASA_BERLAKU, masaBerlaku: addMonthsYMD(t, DEFAULT_MASA_BERLAKU) }; }
+    if (!spk) { const t = todayYMD(); return { tanggalSPK: t, branchIds: [], bulan: DEFAULT_MASA_BERLAKU, masaBerlaku: addMonthsYMD(t, DEFAULT_MASA_BERLAKU) }; }
     // bulan = 0 berarti tanggal kedaluwarsa tidak sama dengan tgl SPK + 1–6 bulan (mis. sudah diperpanjang): pertahankan
-    return { ...spk, bulan: spk.masaBerlaku ? masaBerlakuBulan(spk.tanggalSPK, spk.masaBerlaku) ?? 0 : DEFAULT_MASA_BERLAKU };
+    return { ...spk, branchIds: spk.poolBranches || [], bulan: spk.masaBerlaku ? masaBerlakuBulan(spk.tanggalSPK, spk.masaBerlaku) ?? 0 : DEFAULT_MASA_BERLAKU };
   });
   const setTgl = (tanggalSPK: string) => setF((x: any) => ({ ...x, tanggalSPK, masaBerlaku: x.bulan ? addMonthsYMD(tanggalSPK, x.bulan) : x.masaBerlaku }));
   const setBulan = (bulan: number) => setF((x: any) => ({ ...x, bulan, masaBerlaku: bulan ? addMonthsYMD(x.tanggalSPK, bulan) : spk?.masaBerlaku || '' }));
@@ -190,6 +191,19 @@ function SPKFormModal({ spk, onClose }: { spk?: SPK; onClose: () => void }) {
           </select>
         </Field>
         <Field label="Berlaku s/d" className="sm:col-span-2"><div className="input flex items-center bg-slate-50 font-semibold">{f.masaBerlaku ? formatLocalDateID(f.masaBerlaku) : <span className="text-slate-400">Isi tanggal SPK</span>}</div></Field>
+        <Field label="Bengkel ditugaskan (bebas diambil, servis pertama = pemilik unit)" className="sm:col-span-2">
+          <div className="flex flex-wrap gap-1.5">
+            {data.branches.filter((b) => b.isActive !== false || f.branchIds?.includes(b.id)).map((b) => {
+              const on = (f.branchIds || []).includes(b.id);
+              return (
+                <button key={b.id} type="button" onClick={() => set('branchIds', on ? f.branchIds.filter((x: string) => x !== b.id) : [...(f.branchIds || []), b.id])}
+                  className={'rounded-full border px-3 py-1 text-xs font-semibold ' + (on ? 'border-brand-600 bg-brand-700 text-white' : 'border-slate-200 bg-white text-slate-600')}>
+                  {on && '✓ '}{b.branchName}
+                </button>
+              );
+            })}
+          </div>
+        </Field>
         <Field label="Cabang Utama">
           <select className="input" value={f.branchId || ''} onChange={(e) => set('branchId', e.target.value || null)}>
             <option value="">—</option>{data.branches.map((b) => <option key={b.id} value={b.id}>{b.branchName}</option>)}
