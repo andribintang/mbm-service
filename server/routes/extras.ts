@@ -6,6 +6,7 @@ import { Router } from 'express';
 import { query, one, insert, update, exec, mapRow, uuid, now, bumpVersion, withTx } from '../db';
 import { requireRoles, isHO, canAccessBranch, type AuthedRequest } from '../auth';
 import { logActivity, notify, recalcSPK, formatPlate } from '../services';
+import { ensureUnitMekaar } from '../masterMatch';
 
 const r = Router();
 const HO = requireRoles('SUPER_ADMIN', 'ADMIN_HO');
@@ -88,7 +89,7 @@ export const ADD_UNIT_REASONS = [
 const MAX_PHOTO = 2_500_000; // ~1.8MB biner; foto sudah dikompres di perangkat
 
 /** Pilih SPK aktif yang paling cocok untuk unit tambahan. */
-async function pickSpk(branchId: string | null, unitMekaarId: string | null) {
+export async function pickSpk(branchId: string | null, unitMekaarId: string | null) {
   const active = "s.isDeleted = 0 AND s.isClosed = 0 AND s.statusSPK <> 'NON AKTIF'";
   if (branchId && unitMekaarId) {
     const s = await one<any>(
@@ -194,13 +195,75 @@ r.get('/unit-requests/:id/photos', async (req: AuthedRequest, res) => {
   res.json({ photoMotor: row.photoMotor, photoBeritaAcara: row.photoBeritaAcara });
 });
 
+/** Admin Cabang / HO melengkapi data kendaraan baru (mis. dari Update Massal) sebelum diverifikasi. */
+r.post('/unit-requests/:id/complete', ADMINS, async (req: AuthedRequest, res) => {
+  const u = req.user!;
+  const id = String(req.params.id);
+  const rq = await one<any>('SELECT * FROM unit_requests WHERE id = ?', [id]);
+  if (!rq) return res.status(404).json({ error: 'Data tidak ditemukan.' });
+  if (!canAccessBranch(u, rq.branchId)) return res.status(403).json({ error: 'Bukan data cabang Anda.' });
+  const b = req.body || {};
+  const noMesin = String(b.noMesin ?? rq.noMesin ?? '').toUpperCase().replace(/\s/g, '');
+  if (!noMesin) return res.status(400).json({ error: 'No. Mesin wajib diisi.' });
+  for (const k of ['photoMotor', 'photoBeritaAcara']) {
+    if (b[k] && (typeof b[k] !== 'string' || !b[k].startsWith('data:image/') || b[k].length > MAX_PHOTO)) {
+      return res.status(400).json({ error: 'Foto tidak valid atau terlalu besar.' });
+    }
+  }
+  const t = now();
+  try {
+    await withTx(async (c) => {
+      const um = b.unitMekaarId ? await one<any>('SELECT * FROM master_unit_mekaar WHERE id = ?', [b.unitMekaarId], c)
+        : b.unitMekaar ? await ensureUnitMekaar(b.unitMekaar, {}, c)
+        : rq.unitMekaarId ? await one<any>('SELECT * FROM master_unit_mekaar WHERE id = ?', [rq.unitMekaarId], c) : null;
+      if (!um) throw Object.assign(new Error('Pilih Unit Mekaar.'), { status: 400 });
+      // Admin HO boleh menentukan bengkel; Admin Cabang mengambil alih ke cabangnya bila belum ada
+      let branch: any = null;
+      const bid = isHO(u) ? (b.branchId !== undefined ? b.branchId : rq.branchId) : (rq.branchId || u.branchId);
+      if (bid) branch = await one<any>('SELECT * FROM master_branches WHERE id = ?', [bid], c);
+      const reqPatch: any = {
+        noMesin, unitMekaarId: um.id, unitMekaar: um.unitMekaarName, cabangPNM: um.cabangPNM || null,
+        branchId: branch?.id ?? null, branchName: branch?.branchName ?? null, updatedAt: t,
+      };
+      if (b.notes !== undefined) reqPatch.notes = String(b.notes || '').trim() || null;
+      if (b.photoMotor) reqPatch.photoMotor = b.photoMotor;
+      if (b.photoBeritaAcara) reqPatch.photoBeritaAcara = b.photoBeritaAcara;
+      await update('unit_requests', 'id', id, reqPatch, c);
+      if (rq.unitId) {
+        const unitPatch: any = {
+          noMesin, unitMekaarId: um.id, unitMekaar: um.unitMekaarName, cabangPNM: um.cabangPNM || null,
+          picMekaar: um.picMekaar || null, contactPerson: um.contactPerson || null, region: um.region || null, area: um.area || null,
+          updatedBy: u.uid, updatedByName: u.displayName, updatedAt: t,
+        };
+        for (const k of ['noRangka', 'namaType', 'tahunPembuatan']) if (b[k] !== undefined) unitPatch[k] = String(b[k] || '').toUpperCase().trim() || null;
+        if (branch || isHO(u)) Object.assign(unitPatch, {
+          branchId: branch?.id ?? null, branchName: branch?.branchName ?? null, bengkel: branch?.branchName ?? null,
+          assignmentStatus: branch ? 'ASSIGNED' : 'UNASSIGNED',
+        });
+        await update('units', 'id', rq.unitId, unitPatch, c);
+        if (rq.spkId) await recalcSPK(rq.spkId, c);
+      }
+    });
+  } catch (e: any) {
+    if (e?.code === 'ER_DUP_ENTRY') return res.status(409).json({ error: 'Kombinasi No. Polisi & No. Mesin sudah ada di SPK ini.' });
+    if (e?.status) return res.status(e.status).json({ error: e.message });
+    throw e;
+  }
+  await logActivity(u, 'COMPLETE_NEW_UNIT', 'unit_requests', id, `Melengkapi data motor baru ${rq.stnkNoPolisi}`);
+  await bumpVersion();
+  res.json({ ok: true });
+});
+
 r.post('/unit-requests/:id/review', ADMINS, async (req: AuthedRequest, res) => {
   const u = req.user!;
   const id = String(req.params.id);
-  const rq = await one<any>('SELECT id, unitId, spkId, stnkNoPolisi, branchId, requestStatus FROM unit_requests WHERE id = ?', [id]);
+  const rq = await one<any>('SELECT id, unitId, spkId, stnkNoPolisi, noMesin, unitMekaarId, branchId, requestStatus FROM unit_requests WHERE id = ?', [id]);
   if (!rq) return res.status(404).json({ error: 'Data tidak ditemukan.' });
   if (!canAccessBranch(u, rq.branchId)) return res.status(403).json({ error: 'Bukan data cabang Anda.' });
   const action = String(req.body?.action || '');
+  if (action === 'APPROVE' && (!rq.noMesin || !rq.unitMekaarId)) {
+    return res.status(400).json({ error: 'Lengkapi No. Mesin & Unit Mekaar terlebih dahulu (tombol Lengkapi Data).' });
+  }
   const notes = String(req.body?.notes || '').trim() || null;
   if (!['APPROVE', 'REJECT'].includes(action)) return res.status(400).json({ error: 'Aksi tidak dikenal.' });
   if (action === 'REJECT' && !notes) return res.status(400).json({ error: 'Isi alasan penolakan.' });
