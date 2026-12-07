@@ -108,7 +108,7 @@ export function UnitTable({ units, exportName = 'data-kendaraan', showSPK, toolb
   );
 }
 
-const LOG_LABEL: Record<string, string> = { SERVICE_COMPLETED: 'Servis selesai', SERVICE_FAILED: 'Gagal servis / kendala', MOVE_UNIT: 'Pindah unit', UPDATE_SERVICE: 'Update data servis' };
+const LOG_LABEL: Record<string, string> = { SERVICE_COMPLETED: 'Servis selesai', SERVICE_FAILED: 'Gagal servis / kendala', MOVE_UNIT: 'Pindah unit', CHANGE_BRANCH: 'Ubah cabang bengkel', UPDATE_SERVICE: 'Update data servis' };
 
 /** Detail kendaraan saat baris tabel diklik; admin bisa langsung mengubah status dari sini. */
 export function UnitDetailModal({ unitId, onClose, onAction, extraActions }: {

@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
-import { Plus, ListChecks, MoveRight, FileSpreadsheet, AlertTriangle, Pencil, Bike } from 'lucide-react';
+import { Plus, ListChecks, MoveRight, FileSpreadsheet, AlertTriangle, Pencil, Bike, Building2 } from 'lucide-react';
 import { useApp, isHORole } from '../../lib/store';
 import { api } from '../../lib/api';
 import { getIncompleteReasons, todayYMD } from '../../lib/utils';
@@ -19,7 +19,7 @@ export default function AdminUnitMaster() {
   const [spk, setSpk] = useState('');
   const [onlyActive, setOnlyActive] = useState(true);
   const [selected, setSelected] = useState<Set<string>>(new Set());
-  const [modal, setModal] = useState<'add' | 'bulkStatus' | 'bulkExcel' | 'bulkMove' | 'incomplete' | null>(null);
+  const [modal, setModal] = useState<'add' | 'bulkStatus' | 'bulkExcel' | 'bulkMove' | 'bulkBranch' | 'incomplete' | null>(null);
   const [edit, setEdit] = useState<Unit | null>(null);
 
   const activeSpk = useMemo(() => new Set(data.spks.filter((s) => !['CLOSED', 'NON AKTIF'].includes(s.statusSPK)).map((s) => s.id)), [data.spks]);
@@ -82,6 +82,7 @@ export default function AdminUnitMaster() {
         <div className="animate-in sticky top-0 z-10 mb-3 flex flex-wrap items-center gap-2 rounded-2xl bg-ink-900 p-2.5 pl-4 text-sm text-white shadow-lg">
           <b>{selected.size} unit dipilih</b>
           <button className="btn-success h-9" onClick={() => setModal('bulkStatus')}><ListChecks size={15} />Update Status</button>
+          {ho && <button className="btn h-9 bg-white/10 text-white hover:bg-white/20" onClick={() => setModal('bulkBranch')}><Building2 size={15} />Ubah Cabang Bengkel</button>}
           <button className="btn h-9 bg-white/10 text-white hover:bg-white/20" onClick={() => setModal('bulkMove')}><MoveRight size={15} />Pindah Unit Mekaar</button>
           <button className="ml-auto px-2 text-xs font-semibold text-slate-300 hover:text-white" onClick={() => setSelected(new Set())}>Batal pilih</button>
         </div>
@@ -91,10 +92,57 @@ export default function AdminUnitMaster() {
       {modal === 'add' && <UnitFormModal onClose={() => setModal(null)} />}
       {edit && <UnitFormModal unit={edit} onClose={() => setEdit(null)} />}
       {modal === 'bulkMove' && <MoveUnitModal units={selUnits} onClose={() => { setModal(null); setSelected(new Set()); }} />}
+      {modal === 'bulkBranch' && <BulkBranchModal units={selUnits} onClose={() => { setModal(null); setSelected(new Set()); }} />}
       {modal === 'bulkStatus' && <BulkStatusFormModal units={selUnits} onClose={() => { setModal(null); setSelected(new Set()); }} />}
       {modal === 'bulkExcel' && <BulkStatusUpdate scopeUnits={base} onClose={() => setModal(null)} />}
       {modal === 'incomplete' && <IncompleteUnitsModal units={incomplete} onClose={() => setModal(null)} />}
     </div>
+  );
+}
+
+function BulkBranchModal({ units, onClose }: { units: Unit[]; onClose: () => void }) {
+  const { run, data } = useApp();
+  const [branchId, setBranchId] = useState('');
+  const [notes, setNotes] = useState('');
+  const target = data.branches.find((b) => b.id === branchId);
+  const changing = units.filter((u) => (u.branchId || '') !== branchId);
+  // Unit yang sudah dikerjakan bengkel lain: pindah tetap boleh (koreksi Admin HO), tapi diberi peringatan
+  const serviced = changing.filter((u) => u.status !== 'BELUM SERVIS' && u.branchId);
+  const from = useMemo(() => {
+    const m = new Map<string, number>();
+    units.forEach((u) => { const k = u.branchName || 'Belum dialokasi / bebas diambil'; m.set(k, (m.get(k) || 0) + 1); });
+    return [...m.entries()].sort((a, b) => b[1] - a[1]);
+  }, [units]);
+  const submit = async () => {
+    const r = await run(() => api<{ updated: number }>('/units/bulk-branch', { body: { ids: changing.map((u) => u.id), branchId: branchId || null, notes } }),
+      `${changing.length} unit dipindah ke ${target?.branchName || 'belum dialokasi'}`);
+    if (r) onClose();
+  };
+  return (
+    <Modal open onClose={onClose} title={`Ubah Cabang Bengkel ${units.length} Unit`}
+      footer={<><button className="btn-secondary" onClick={onClose}>Batal</button><button className="btn-primary" disabled={!changing.length} onClick={submit}><Building2 size={15} />Simpan ({changing.length} unit)</button></>}>
+      <div className="space-y-3 text-sm">
+        <div className="rounded-xl bg-slate-50 p-3">
+          <div className="mb-1 text-[11px] font-bold uppercase tracking-wide text-slate-500">Cabang saat ini</div>
+          <div className="flex flex-wrap gap-1.5">{from.map(([k, n]) => <span key={k} className="chip bg-white text-slate-700 ring-1 ring-inset ring-slate-200">{k}: {n}</span>)}</div>
+        </div>
+        <Field label="Cabang Bengkel tujuan">
+          <select className="input" value={branchId} onChange={(e) => setBranchId(e.target.value)}>
+            <option value="">— Belum dialokasi / bebas diambil —</option>
+            {data.branches.filter((b) => b.isActive !== false).map((b) => <option key={b.id} value={b.id}>{b.branchName}</option>)}
+          </select>
+        </Field>
+        {!branchId && <p className="text-xs text-slate-500">Unit tanpa cabang di SPK yang punya bengkel ditugaskan kembali bisa diambil bengkel-bengkel tersebut.</p>}
+        <Field label="Catatan (opsional)"><input className="input" value={notes} onChange={(e) => setNotes(e.target.value)} placeholder="mis. koreksi alokasi" /></Field>
+        {units.length !== changing.length && <p className="text-xs text-slate-500">{units.length - changing.length} unit sudah di cabang ini, dilewati.</p>}
+        {serviced.length > 0 && (
+          <p className="flex items-start gap-2 rounded-xl bg-amber-50 p-3 text-xs text-amber-800">
+            <AlertTriangle size={14} className="mt-0.5 shrink-0" />
+            {serviced.length} unit sudah dikerjakan bengkel lain (status Sudah/Gagal Servis). Riwayat servisnya tetap tercatat atas nama bengkel lama; unit akan pindah ke cabang baru.
+          </p>
+        )}
+      </div>
+    </Modal>
   );
 }
 

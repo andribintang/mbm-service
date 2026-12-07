@@ -405,6 +405,45 @@ r.post('/units/bulk-move', ADMINS, async (req: AuthedRequest, res) => {
 });
 
 /**
+ * Ubah Cabang Bengkel unit terpilih (Admin HO). branchId kosong = kembalikan ke "bebas diambil / belum dialokasi".
+ * Riwayat: tiap unit dicatat di service_logs (CHANGE_BRANCH) dan audit trail.
+ */
+r.post('/units/bulk-branch', HO, async (req: AuthedRequest, res) => {
+  const u = req.user!;
+  const ids: string[] = Array.isArray(req.body?.ids) ? req.body.ids.map(String) : [];
+  if (!ids.length) return res.status(400).json({ error: 'Pilih unit terlebih dahulu.' });
+  const targetId = req.body?.branchId ? String(req.body.branchId) : null;
+  const bf = await branchFields(targetId);
+  if (targetId && !bf.branchId) return res.status(400).json({ error: 'Cabang Bengkel tujuan tidak ditemukan.' });
+  const note = String(req.body?.notes || '').trim();
+  const result = { updated: 0, unchanged: 0 };
+  const spkIds = new Set<string>();
+  const t = now();
+  await withTx(async (c) => {
+    for (const id of ids) {
+      const unit = await getUnit(id, c);
+      if (!unit) continue;
+      if ((unit.branchId || null) === bf.branchId) { result.unchanged++; continue; }
+      await update('units', 'id', unit.id, { ...bf, updatedBy: u.uid, updatedByName: u.displayName, updatedAt: t }, c);
+      await insert('service_logs', {
+        id: uuid(), unitId: unit.id, nomorSPK: unit.nomorSPK, stnkNoPolisi: unit.stnkNoPolisi, namaType: unit.namaType,
+        unitMekaar: unit.unitMekaar, area: unit.area, branchId: bf.branchId || unit.branchId, branchName: bf.branchName || unit.branchName,
+        statusBefore: unit.status, statusAfter: unit.status, action: 'CHANGE_BRANCH',
+        keterangan: `Cabang bengkel: ${unit.branchName || 'belum dialokasi'} → ${bf.branchName || 'belum dialokasi / bebas diambil'}${note ? ` (${note})` : ''}`,
+        updatedBy: u.uid, updatedByName: u.displayName, timestamp: t,
+      }, c);
+      spkIds.add(unit.spkId);
+      result.updated++;
+    }
+    for (const id of spkIds) await recalcSPK(id, c);
+  });
+  await logActivity(u, 'BULK_CHANGE_BRANCH', 'units', null,
+    `Mengubah cabang bengkel ${result.updated} unit ke ${bf.branchName || 'belum dialokasi / bebas diambil'}${note ? ` (${note})` : ''}`);
+  await bumpVersion();
+  res.json(result);
+});
+
+/**
  * Bulk update status (form multi-select maupun Excel).
  * items: [{ id? , nomorSPK?, stnkNoPolisi?, noMesin?, status, tglSvc?, tanggalKunjungan?, alasanKendala?, keterangan? }]
  */
