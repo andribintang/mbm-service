@@ -1,6 +1,7 @@
 import { Router } from 'express';
 import { query, one, insert, update, exec, mapRow, uuid, now, bumpVersion, pick, withTx, type Conn } from '../db';
 import { authenticate, requireRoles, isHO, canAccessBranch, type AuthedRequest } from '../auth';
+import { ensureCabangPNM, ensureUnitMekaar } from '../masterMatch';
 import { logActivity, notify, recalcSPK, normalizeDate, formatPlate } from '../services';
 import type { User, UnitStatus } from '../../src/types';
 import extras from './extras';
@@ -31,32 +32,6 @@ async function branchFields(branchId?: string | null, conn?: Conn) {
   const b = await one<any>('SELECT * FROM master_branches WHERE id = ?', [branchId], conn);
   if (!b) return { branchId: null, branchName: null, bengkel: null, assignmentStatus: 'UNASSIGNED' };
   return { branchId: b.id, branchName: b.branchName, bengkel: b.branchName, assignmentStatus: 'ASSIGNED' };
-}
-
-/** Cari / buat master Unit Mekaar & Cabang PNM berdasarkan nama (dipakai impor & tambah unit). */
-async function ensureUnitMekaar(name: string | null | undefined, extra: any, conn: Conn) {
-  const n = String(name ?? '').trim();
-  if (!n) return null;
-  const ex = await one<any>('SELECT * FROM master_unit_mekaar WHERE unitMekaarName = ?', [n], conn);
-  if (ex) return ex;
-  const t = now();
-  const row = {
-    id: uuid(), unitMekaarName: n, cabangPNM: extra.cabangPNM || null, area: extra.area || null, region: extra.region || null,
-    picMekaar: extra.picMekaar || null, contactPerson: extra.contactPerson || null, isActive: true, createdAt: t, updatedAt: t,
-  };
-  await insert('master_unit_mekaar', row, conn);
-  return row;
-}
-
-async function ensureCabangPNM(name: string | null | undefined, by: string, conn: Conn) {
-  const n = String(name ?? '').trim();
-  if (!n) return;
-  const t = now();
-  await exec(
-    'INSERT IGNORE INTO master_cabang_pnm (id, cabangPNM, isActive, createdByName, createdAt, updatedAt) VALUES (?,?,1,?,?,?)',
-    [uuid(), n, by, t, t],
-    conn,
-  );
 }
 
 /**
@@ -437,11 +412,11 @@ r.post('/units/bulk-update-data', HO, async (req: AuthedRequest, res) => {
       for (const f of ['noRangka', 'noMesin', 'namaType', 'tahunPembuatan', 'cabangPNM', 'picMekaar', 'contactPerson', 'alamat']) {
         if (it[f] !== undefined && String(it[f]).trim() !== '') d[f] = ['noRangka', 'noMesin'].includes(f) ? String(it[f]).toUpperCase().trim() : String(it[f]).trim();
       }
+      if (d.cabangPNM) d.cabangPNM = await ensureCabangPNM(d.cabangPNM, u.displayName, c);
       if (it.unitMekaar) {
-        const um = await ensureUnitMekaar(it.unitMekaar, it, c);
+        const um = await ensureUnitMekaar(it.unitMekaar, { ...it, cabangPNM: d.cabangPNM }, c);
         if (um) Object.assign(d, { unitMekaar: um.unitMekaarName, unitMekaarId: um.id });
       }
-      if (d.cabangPNM) await ensureCabangPNM(d.cabangPNM, u.displayName, c);
       if (!Object.keys(d).length) continue;
       await update('units', 'id', unit.id, { ...d, updatedBy: u.uid, updatedByName: u.displayName, updatedAt: now() }, c);
       result.updated++;
@@ -504,8 +479,9 @@ r.post('/import', HO, async (req: AuthedRequest, res) => {
 
       if (raw.branchId && !branchCache.has(raw.branchId)) branchCache.set(raw.branchId, await branchFields(raw.branchId, c));
       const bf = raw.branchId ? branchCache.get(raw.branchId) : await branchFields(null);
-      const um = await ensureUnitMekaar(raw.unitMekaar, raw, c);
-      await ensureCabangPNM(raw.cabangPNM, u.displayName, c);
+      // Nama dicocokkan longgar (abaikan spasi/tanda baca) agar tidak terbentuk master dobel
+      const pnm = await ensureCabangPNM(raw.cabangPNM, u.displayName, c);
+      const um = await ensureUnitMekaar(raw.unitMekaar, { ...raw, cabangPNM: pnm }, c);
 
       const data: any = {
         spkId: spk.id, nomorSPK, stnkNoPolisi: plate, noMesin,
@@ -513,7 +489,7 @@ r.post('/import', HO, async (req: AuthedRequest, res) => {
         namaType: raw.namaType || null, tahunPembuatan: raw.tahunPembuatan ? String(raw.tahunPembuatan).slice(0, 10) : null,
         ...bf, picBengkel: raw.picBengkel || null, noTelp: raw.noTelp ? String(raw.noTelp) : null,
         region: raw.region || spkIn.region || null, area: raw.area || spkIn.area || null,
-        unitMekaar: um?.unitMekaarName ?? null, unitMekaarId: um?.id ?? null, cabangPNM: raw.cabangPNM || um?.cabangPNM || null,
+        unitMekaar: um?.unitMekaarName ?? null, unitMekaarId: um?.id ?? null, cabangPNM: pnm || um?.cabangPNM || null,
         picMekaar: raw.picMekaar || null, contactPerson: raw.contactPerson ? String(raw.contactPerson) : null,
         tglLastService: normalizeDate(raw.tglLastService) || null, alamat: raw.alamat || null,
         isOutsideSpk: !!raw.isOutsideSpk, isAdditional: !!raw.isAdditional,

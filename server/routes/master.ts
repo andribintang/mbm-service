@@ -3,6 +3,7 @@ import bcrypt from 'bcryptjs';
 import { query, one, insert, update, exec, mapRow, uuid, now, bumpVersion, pick, withTx } from '../db';
 import { authenticate, requireRoles, isSuper, type AuthedRequest } from '../auth';
 import { logActivity } from '../services';
+import { nameKey } from '../masterMatch';
 
 const r = Router();
 r.use(authenticate);
@@ -59,8 +60,12 @@ function crud(path: string, table: string, fields: string[], label: string, name
     const before = await one<any>(`SELECT * FROM ${table} WHERE id = ?`, [id]);
     if (!before) return res.status(404).json({ error: `${label} tidak ditemukan.` });
     if (table === 'master_branches') {
-      const used = await one<any>('SELECT COUNT(*) c FROM units WHERE branchId = ? AND isDeleted = 0', [id]);
-      if (used.c > 0) return res.status(409).json({ error: `Cabang masih memiliki ${used.c} unit. Pindahkan unit terlebih dahulu atau nonaktifkan cabang.` });
+      // Hanya unit aktif di SPK yang belum dihapus (sama dengan yang terlihat di aplikasi)
+      const used = await query<any>(
+        `SELECT s.nomorSPK, s.statusSPK, COUNT(*) c FROM units u JOIN spks s ON s.id = u.spkId AND s.isDeleted = 0
+         WHERE u.branchId = ? AND u.isDeleted = 0 GROUP BY s.id, s.nomorSPK, s.statusSPK`, [id]);
+      const total = used.reduce((a, x) => a + Number(x.c), 0);
+      if (total > 0) return res.status(409).json({ error: `Cabang masih memiliki ${total} unit di SPK ${used.slice(0, 5).map((x) => `${x.nomorSPK} (${x.c}${x.statusSPK ? `, ${x.statusSPK}` : ''})`).join(', ')}${used.length > 5 ? ', …' : ''}. Pindahkan/hapus unit atau SPK tersebut, atau nonaktifkan cabang.` });
     }
     await exec(`DELETE FROM ${table} WHERE id = ?`, [id]);
     await logActivity(req.user!, 'DELETE', table, id, `Menghapus ${label}: ${before[nameField]}`, before, null);
@@ -78,8 +83,8 @@ function crud(path: string, table: string, fields: string[], label: string, name
     const seen = new Set<string>();
     const t = now();
     await withTx(async (conn) => {
-      const existing = new Map<string, any>((await query<any>(`SELECT * FROM ${table}`, [], conn)).map((x) => [String(x[keyField]).trim().toLowerCase(), x]));
-      const pnmSet = new Set((await query<any>('SELECT cabangPNM FROM master_cabang_pnm', [], conn)).map((x) => String(x.cabangPNM).trim().toLowerCase()));
+      const existing = new Map<string, any>((await query<any>(`SELECT * FROM ${table}`, [], conn)).map((x) => [nameKey(x[keyField]), x]));
+      const pnmMap = new Map<string, string>((await query<any>('SELECT cabangPNM FROM master_cabang_pnm', [], conn)).map((x) => [nameKey(x.cabangPNM), x.cabangPNM]));
       for (let i = 0; i < input.length; i++) {
         const rowNo = Number(input[i]?.__row) || i + 2;
         const data: any = {};
@@ -91,18 +96,23 @@ function crud(path: string, table: string, fields: string[], label: string, name
         if (st) data.isActive = !/^(0|false|non|tidak|nonaktif|inactive)/.test(st);
         const missing = required.filter((f) => !data[f]);
         if (missing.length) { errors.push({ row: rowNo, error: `${missing.join(', ')} wajib diisi` }); continue; }
-        const key = String(data[keyField]).toLowerCase();
+        const key = nameKey(data[keyField]);
         if (seen.has(key)) { errors.push({ row: rowNo, error: `${data[keyField]} muncul lebih dari sekali di file` }); continue; }
         seen.add(key);
         // Unit Mekaar: cabang PNM baru otomatis ditambahkan ke master
-        if (table === 'master_unit_mekaar' && data.cabangPNM && !pnmSet.has(data.cabangPNM.toLowerCase())) {
-          await insert('master_cabang_pnm', { id: uuid(), cabangPNM: data.cabangPNM, isActive: true, createdByName: req.user!.displayName, createdAt: t, updatedAt: t }, conn);
-          pnmSet.add(data.cabangPNM.toLowerCase());
+        if (table === 'master_unit_mekaar' && data.cabangPNM) {
+          const pk = nameKey(data.cabangPNM);
+          if (pnmMap.has(pk)) data.cabangPNM = pnmMap.get(pk);
+          else {
+            await insert('master_cabang_pnm', { id: uuid(), cabangPNM: data.cabangPNM, isActive: true, createdByName: req.user!.displayName, createdAt: t, updatedAt: t }, conn);
+            pnmMap.set(pk, data.cabangPNM);
+          }
         }
         const ex = existing.get(key);
         try {
           if (ex) {
             if (!updateExisting) { skipped++; continue; }
+            if (keyField !== 'branchCode') delete data[keyField]; // nama baku di master dipertahankan
             await update(table, 'id', ex.id, { ...data, updatedAt: t }, conn);
             if (table === 'master_branches' && data.branchName && data.branchName !== ex.branchName) {
               await exec('UPDATE units SET branchName = ?, bengkel = ? WHERE branchId = ?', [data.branchName, data.branchName, ex.id], conn);
@@ -162,7 +172,8 @@ function crud(path: string, table: string, fields: string[], label: string, name
     const skipped: { name: string; reason: string }[] = [];
     let deletable = rows;
     if (table === 'master_branches') {
-      const used = await query<any>(`SELECT branchId, COUNT(*) c FROM units WHERE isDeleted = 0 AND branchId IN (${ph}) GROUP BY branchId`, ids);
+      const used = await query<any>(`SELECT u.branchId, COUNT(*) c FROM units u JOIN spks s ON s.id = u.spkId AND s.isDeleted = 0
+        WHERE u.isDeleted = 0 AND u.branchId IN (${ph}) GROUP BY u.branchId`, ids);
       const usedMap = new Map(used.map((u) => [u.branchId, Number(u.c)]));
       deletable = rows.filter((x) => {
         const c = usedMap.get(x.id);
@@ -185,6 +196,68 @@ crud('branches', 'master_branches', ['branchCode', 'branchName', 'region', 'area
 crud('cabang-pnm', 'master_cabang_pnm', ['cabangPNM', 'notes'], 'Cabang PNM', 'cabangPNM', ['cabangPNM'], ['notes'], 'cabangPNM');
 crud('unit-mekaar', 'master_unit_mekaar', ['unitMekaarName', 'cabangPNM', 'area', 'region', 'picMekaar', 'contactPerson'], 'Unit Mekaar', 'unitMekaarName', ['unitMekaarName'],
   ['cabangPNM', 'area', 'region', 'picMekaar', 'contactPerson'], 'unitMekaarName');
+
+// ---------- GABUNGKAN DUPLIKAT ----------
+const idList = (v: any): string[] => (Array.isArray(v) ? [...new Set<string>(v.map(String))] : []);
+const blankV = (v: unknown) => v === null || v === undefined || String(v).trim() === '';
+
+r.post('/unit-mekaar/merge', HO, async (req: AuthedRequest, res) => {
+  const targetId = String(req.body?.targetId || '');
+  const sourceIds = idList(req.body?.sourceIds).filter((x) => x !== targetId);
+  if (!targetId || !sourceIds.length) return res.status(400).json({ error: 'Pilih data utama dan minimal satu data yang digabungkan.' });
+  const out = await withTx(async (c) => {
+    const target = await one<any>('SELECT * FROM master_unit_mekaar WHERE id = ?', [targetId], c);
+    if (!target) throw Object.assign(new Error('Unit Mekaar utama tidak ditemukan.'), { status: 404 });
+    const sources = await query<any>(`SELECT * FROM master_unit_mekaar WHERE id IN (${sourceIds.map(() => '?').join(',')})`, sourceIds, c);
+    if (!sources.length) throw Object.assign(new Error('Data yang digabungkan tidak ditemukan.'), { status: 404 });
+    // Lengkapi kolom kosong data utama dari data yang digabungkan
+    const fill: any = {};
+    for (const f of ['cabangPNM', 'area', 'region', 'picMekaar', 'contactPerson']) {
+      if (blankV(target[f])) { const src = sources.find((x) => !blankV(x[f])); if (src) fill[f] = src[f]; }
+    }
+    if (!target.isActive && sources.some((x) => x.isActive)) fill.isActive = true;
+    if (Object.keys(fill).length) await update('master_unit_mekaar', 'id', targetId, { ...fill, updatedAt: now() }, c);
+    const ids = sources.map((x) => x.id); const names = sources.map((x) => x.unitMekaarName);
+    const ph = (a: any[]) => a.map(() => '?').join(',');
+    let moved = 0;
+    for (const t of ['units', 'unit_requests']) {
+      const r1: any = await exec(`UPDATE ${t} SET unitMekaarId = ?, unitMekaar = ? WHERE unitMekaarId IN (${ph(ids)}) OR (unitMekaarId IS NULL AND unitMekaar IN (${ph(names)}))`,
+        [targetId, target.unitMekaarName, ...ids, ...names], c);
+      if (t === 'units') moved = r1?.affectedRows ?? 0;
+    }
+    await exec(`DELETE FROM master_unit_mekaar WHERE id IN (${ph(ids)})`, ids, c);
+    return { target, names, moved };
+  }).catch((e) => { if (e?.status) return e; throw e; });
+  if (out instanceof Error) return res.status((out as any).status).json({ error: out.message });
+  await logActivity(req.user!, 'MERGE', 'master_unit_mekaar', targetId, `Gabungkan Unit Mekaar ${out.names.join(', ')} → ${out.target.unitMekaarName} (${out.moved} kendaraan dipindah)`);
+  await bumpVersion();
+  res.json({ ok: true, merged: out.names.length, movedUnits: out.moved });
+});
+
+r.post('/cabang-pnm/merge', HO, async (req: AuthedRequest, res) => {
+  const targetId = String(req.body?.targetId || '');
+  const sourceIds = idList(req.body?.sourceIds).filter((x) => x !== targetId);
+  if (!targetId || !sourceIds.length) return res.status(400).json({ error: 'Pilih data utama dan minimal satu data yang digabungkan.' });
+  const out = await withTx(async (c) => {
+    const target = await one<any>('SELECT * FROM master_cabang_pnm WHERE id = ?', [targetId], c);
+    if (!target) throw Object.assign(new Error('Cabang PNM utama tidak ditemukan.'), { status: 404 });
+    const sources = await query<any>(`SELECT * FROM master_cabang_pnm WHERE id IN (${sourceIds.map(() => '?').join(',')})`, sourceIds, c);
+    if (!sources.length) throw Object.assign(new Error('Data yang digabungkan tidak ditemukan.'), { status: 404 });
+    const names = sources.map((x) => x.cabangPNM);
+    const ph = names.map(() => '?').join(',');
+    const r1: any = await exec(`UPDATE units SET cabangPNM = ? WHERE cabangPNM IN (${ph})`, [target.cabangPNM, ...names], c);
+    const r2: any = await exec(`UPDATE master_unit_mekaar SET cabangPNM = ? WHERE cabangPNM IN (${ph})`, [target.cabangPNM, ...names], c);
+    await exec(`UPDATE unit_requests SET cabangPNM = ? WHERE cabangPNM IN (${ph})`, [target.cabangPNM, ...names], c);
+    if (blankV(target.notes)) { const src = sources.find((x) => !blankV(x.notes)); if (src) await update('master_cabang_pnm', 'id', targetId, { notes: src.notes }, c); }
+    if (!target.isActive && sources.some((x) => x.isActive)) await update('master_cabang_pnm', 'id', targetId, { isActive: true }, c);
+    await exec(`DELETE FROM master_cabang_pnm WHERE id IN (${sources.map(() => '?').join(',')})`, sources.map((x) => x.id), c);
+    return { target, names, moved: r1?.affectedRows ?? 0, mekaar: r2?.affectedRows ?? 0 };
+  }).catch((e) => { if (e?.status) return e; throw e; });
+  if (out instanceof Error) return res.status((out as any).status).json({ error: out.message });
+  await logActivity(req.user!, 'MERGE', 'master_cabang_pnm', targetId, `Gabungkan Cabang PNM ${out.names.join(', ')} → ${out.target.cabangPNM} (${out.moved} kendaraan, ${out.mekaar} unit mekaar)`);
+  await bumpVersion();
+  res.json({ ok: true, merged: out.names.length, movedUnits: out.moved, movedMekaar: out.mekaar });
+});
 
 // ---------- MANAJEMEN PENGGUNA ----------
 const userFields = ['displayName', 'email', 'role', 'branchId', 'phone'];
