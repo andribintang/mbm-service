@@ -6,6 +6,7 @@ import { cls, exportRows, todayYMD } from '../../lib/utils';
 import type { Unit } from '../../types';
 import { ActiveBadge, BulkBar, BulkBtn, ConfirmModal, CountPill, DataTable, Field, IconBtn, Modal, NameCell, NamePreview, PageHeader, StackCell, StatTiles, Tabs, type Column, type StatTileDef } from '../ui';
 import { UnitTable } from '../units';
+import { ImportExcelButton, importFileName, type ImportColumn } from './ImportExcel';
 
 interface FieldDef { key: string; label: string; required?: boolean; list?: string; wide?: boolean }
 interface FilterDef<T> { label: string; allLabel: string; options: string[]; match: (r: T, v: string) => boolean }
@@ -14,13 +15,14 @@ type StatusTab = 'all' | 'active' | 'inactive';
 
 function MasterCrud<T extends { id: string; isActive: boolean }>({
   title, subtitle, rows, endpoint, entity, fields, bulkFields, columns, nameOf, extraActions, readOnly, stats, filter,
-  searchPlaceholder, deleteBlocked,
+  searchPlaceholder, deleteBlocked, importCfg,
 }: {
   title: string; subtitle: string; rows: T[]; endpoint: string; entity: string; fields: FieldDef[]; bulkFields: FieldDef[];
   columns: Column<T>[]; nameOf: (r: T) => string; extraActions?: (r: T) => ReactNode; readOnly?: boolean;
   stats?: StatTileDef[]; filter?: FilterDef<T>; searchPlaceholder?: string;
   /** Alasan data tidak bisa dihapus (mis. masih punya unit). Ditampilkan di konfirmasi hapus. */
   deleteBlocked?: (r: T) => string | null;
+  importCfg?: { columns: ImportColumn[]; keyField: string; guide?: string[]; references?: { sheet: string; rows: Record<string, string | number>[] }[] };
 }) {
   const { run, data } = useApp();
   const [form, setForm] = useState<any | null>(null);
@@ -88,7 +90,12 @@ function MasterCrud<T extends { id: string; isActive: boolean }>({
   return (
     <div className={cls(selected.size > 0 && 'pb-20')}>
       <PageHeader title={title} subtitle={subtitle}
-        actions={!readOnly && <button className="btn-primary" onClick={() => { setErrors({}); setForm({}); }}><Plus size={16} />Tambah {entity}</button>} />
+        actions={!readOnly && <>
+          {importCfg && <ImportExcelButton title={entity} endpoint={endpoint} columns={importCfg.columns} keyField={importCfg.keyField}
+            existingKeys={rows.map((r) => String((r as any)[importCfg.keyField] ?? ''))} templateName={importFileName(endpoint)}
+            guide={importCfg.guide} references={importCfg.references} />}
+          <button className="btn-primary" onClick={() => { setErrors({}); setForm({}); }}><Plus size={16} />Tambah {entity}</button>
+        </>} />
 
       {stats && <StatTiles stats={stats} />}
 
@@ -280,6 +287,14 @@ export function AdminMasterCabang() {
     <MasterCrud title="Master Cabang Bengkel" subtitle="Daftar bengkel AHASS / cabang PT Bintang Motor" entity="Cabang Bengkel"
       rows={rows} endpoint="branches" nameOf={(r) => r.branchName} searchPlaceholder="Cari kode, nama cabang, region, PIC…"
       deleteBlocked={(r) => (count(r.id) ? `masih memiliki ${count(r.id)} unit` : null)}
+      importCfg={{ keyField: 'branchCode', columns: [
+        { key: 'branchCode', label: 'Kode Cabang', required: true, example: 'PTK', aliases: ['kode'], note: 'Unik. Dipakai untuk mencocokkan data lama.' },
+        { key: 'branchName', label: 'Nama Cabang', required: true, example: 'Bengkel Pontianak', aliases: ['nama', 'cabang'] },
+        { key: 'region', label: 'Region', example: 'Kalimantan Barat' }, { key: 'area', label: 'Area', example: 'Pontianak' },
+        { key: 'address', label: 'Alamat', example: 'Jl. Gajah Mada No. 10' },
+        { key: 'picName', label: 'Nama PIC', example: 'Rudi Hartono', aliases: ['pic'] }, { key: 'picPhone', label: 'No. HP PIC', example: '081234567890', aliases: ['no hp', 'hp pic', 'telepon'] },
+        { key: 'isActive', label: 'Status', example: 'Aktif', note: 'Aktif / Nonaktif. Kosong = Aktif untuk data baru.' },
+      ] }}
       stats={[
         { label: 'Total Cabang', value: rows.length, icon: statIcon(Layers), tone: 'bg-slate-100 text-slate-700' },
         { label: 'Aktif', value: rows.filter((r) => r.isActive).length, icon: statIcon(CheckCircle2), tone: 'bg-emerald-50 text-emerald-600' },
@@ -330,6 +345,11 @@ export function AdminMasterCabangPNM() {
         { label: 'Total Kendaraan', value: data.units.filter((u) => u.cabangPNM).length.toLocaleString('id-ID'), icon: statIcon(Car), tone: 'bg-brand-50 text-brand-600' },
       ]}
       fields={[{ key: 'cabangPNM', label: 'Nama Cabang PNM', required: true }, { key: 'notes', label: 'Catatan', wide: true }]}
+      importCfg={{ keyField: 'cabangPNM', columns: [
+        { key: 'cabangPNM', label: 'Nama Cabang PNM', required: true, example: 'PNM Pontianak', aliases: ['cabang pnm', 'pnm', 'nama'], note: 'Unik. Dipakai untuk mencocokkan data lama.' },
+        { key: 'notes', label: 'Catatan', example: 'Wilayah Kalbar', aliases: ['keterangan'] },
+        { key: 'isActive', label: 'Status', example: 'Aktif', note: 'Aktif / Nonaktif. Kosong = Aktif untuk data baru.' },
+      ] }}
       bulkFields={[{ key: 'notes', label: 'Catatan' }]}
       columns={[
         { key: 'cabangPNM', header: 'Cabang PNM', value: (r) => `${r.cabangPNM} ${r.notes || ''}`, render: (r) => <NameCell name={r.cabangPNM} sub={r.notes || undefined} /> },
@@ -367,6 +387,16 @@ export function AdminMasterUnitMekaar() {
           { label: 'Tanpa Kendaraan', value: rows.filter((r) => !count(r.id, r.unitMekaarName)).length, icon: statIcon(Car), tone: 'bg-amber-50 text-amber-600' },
         ]}
         filter={pnms.length > 1 ? { label: 'Cabang PNM', allLabel: 'Semua Cabang PNM', options: pnms, match: (r, v) => (r.cabangPNM || '') === v } : undefined}
+        importCfg={{ keyField: 'unitMekaarName', guide: ['Cabang PNM yang belum ada di master akan ditambahkan otomatis. Daftar yang sudah ada: sheet "Cabang PNM".'],
+          references: [{ sheet: 'Cabang PNM', rows: data.cabangPnm.map((c) => ({ 'Nama Cabang PNM': c.cabangPNM })) }],
+          columns: [
+            { key: 'unitMekaarName', label: 'Nama Unit Mekaar', required: true, example: 'M.SNMW- Siantan Mempawah', aliases: ['unit mekaar', 'mekaar', 'nama'], note: 'Unik. Dipakai untuk mencocokkan data lama.' },
+            { key: 'cabangPNM', label: 'Cabang PNM', example: 'PNM Pontianak', aliases: ['pnm'] },
+            { key: 'region', label: 'Region', example: 'Kalimantan Barat' }, { key: 'area', label: 'Area', example: 'Mempawah' },
+            { key: 'picMekaar', label: 'PIC Mekaar', example: 'Siti Aminah', aliases: ['pic'] },
+            { key: 'contactPerson', label: 'Kontak PIC', example: '081234567890', aliases: ['kontak', 'no hp', 'telepon'] },
+            { key: 'isActive', label: 'Status', example: 'Aktif', note: 'Aktif / Nonaktif. Kosong = Aktif untuk data baru.' },
+          ] }}
         fields={[
           { key: 'unitMekaarName', label: 'Nama Unit Mekaar', required: true }, { key: 'cabangPNM', label: 'Cabang PNM', list: 'dl-pnm' },
           { key: 'region', label: 'Region' }, { key: 'area', label: 'Area' }, { key: 'picMekaar', label: 'PIC Mekaar' }, { key: 'contactPerson', label: 'Kontak PIC' },
