@@ -13,9 +13,25 @@ if (process.env.NODE_ENV === 'production' && (!process.env.JWT_SECRET || process
 
 export interface AuthedRequest extends Request {
   user?: User;
+  /** Super Admin asli bila sesi ini adalah impersonasi ("Login sebagai"). */
+  impersonator?: User;
 }
 
+/** Sesi impersonasi sengaja dibuat singkat. */
+export const IMPERSONATE_EXPIRES = '2h';
+
 export const signToken = (uid: string) => jwt.sign({ uid }, SECRET, { expiresIn: EXPIRES });
+export const signImpersonationToken = (targetUid: string, superUid: string) =>
+  jwt.sign({ uid: targetUid, imp: superUid }, SECRET, { expiresIn: IMPERSONATE_EXPIRES });
+
+async function loadActiveUser(uid: string) {
+  const row = await one('SELECT * FROM users WHERE uid = ?', [uid]);
+  if (!row) return null;
+  const user = mapRow<User & { passwordHash?: string }>(row);
+  delete user.passwordHash;
+  return user as User;
+}
+const isUsable = (u: User) => !!u.isActive && u.accountStatus === 'ACTIVE';
 
 export const isHO = (u?: User) => !!u && ['SUPER_ADMIN', 'ADMIN_HO', 'ADMIN'].includes(u.role);
 export const isSuper = (u?: User) => u?.role === 'SUPER_ADMIN';
@@ -26,13 +42,24 @@ export async function authenticate(req: AuthedRequest, res: Response, next: Next
   const token = h.startsWith('Bearer ') ? h.slice(7) : null;
   if (!token) return res.status(401).json({ error: 'Silakan login terlebih dahulu.' });
   try {
-    const payload = jwt.verify(token, SECRET) as { uid: string };
-    const row = await one('SELECT * FROM users WHERE uid = ?', [payload.uid]);
-    if (!row) return res.status(401).json({ error: 'Akun tidak ditemukan.' });
-    const user = mapRow<User & { passwordHash?: string }>(row);
-    delete user.passwordHash;
-    if (!user.isActive || user.accountStatus !== 'ACTIVE') {
+    const payload = jwt.verify(token, SECRET) as { uid: string; imp?: string };
+    let impersonator: User | null = null;
+    if (payload.imp) {
+      // Impersonasi hanya sah selama Super Admin asli masih aktif & tetap Super Admin
+      impersonator = await loadActiveUser(payload.imp);
+      if (!impersonator || !isUsable(impersonator) || impersonator.role !== 'SUPER_ADMIN') {
+        return res.status(401).json({ error: 'Sesi "Login sebagai" tidak berlaku lagi. Silakan login ulang.' });
+      }
+    }
+    const user = await loadActiveUser(payload.uid);
+    if (!user) return res.status(401).json({ error: 'Akun tidak ditemukan.' });
+    if (!isUsable(user)) {
+      if (impersonator) return res.status(401).json({ error: 'Akun yang Anda masuki sudah tidak aktif. Silakan login ulang.' });
       return res.status(403).json({ error: 'Akun Anda tidak aktif.' });
+    }
+    if (impersonator) {
+      user.impersonatedBy = { uid: impersonator.uid, displayName: impersonator.displayName };
+      req.impersonator = impersonator;
     }
     req.user = user;
     next();

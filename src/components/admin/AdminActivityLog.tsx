@@ -27,7 +27,7 @@ export default function AdminActivityLog() {
             { key: 'timestamp', header: 'Waktu', render: (r) => <span className="text-xs">{formatDateTime(r.timestamp)}</span> },
             { key: 'userName', header: 'Pengguna' },
             { key: 'role', header: 'Role' },
-            { key: 'action', header: 'Aksi', render: (r) => <span className="rounded bg-slate-100 px-1.5 py-0.5 font-mono text-[11px]">{r.action}</span> },
+            { key: 'action', header: 'Aksi', render: (r) => <span className={`rounded px-1.5 py-0.5 font-mono text-[11px] ${String(r.action).startsWith('IMPERSONATE') || String(r.details || '').includes('[via Super Admin') ? 'bg-amber-100 text-amber-800' : 'bg-slate-100'}`}>{r.action}</span> },
             { key: 'entity', header: 'Entitas' },
             { key: 'details', header: 'Detail', render: (r) => <span className="block max-w-[420px] truncate" title={r.details || ''}>{r.details}</span> },
           ]} />

@@ -377,12 +377,13 @@ export function ActiveBadge({ active }: { active: boolean }) {
   );
 }
 
-export function IconBtn({ title, onClick, children, tone = 'slate' }: { title: string; onClick: () => void; children: ReactNode; tone?: 'slate' | 'rose' | 'sky' | 'emerald' }) {
+export function IconBtn({ title, onClick, children, tone = 'slate' }: { title: string; onClick: () => void; children: ReactNode; tone?: 'slate' | 'rose' | 'sky' | 'emerald' | 'violet' }) {
   const t = {
     slate: 'text-slate-500 hover:bg-slate-100 hover:text-slate-800',
     rose: 'text-rose-500 hover:bg-rose-50 hover:text-rose-700',
     sky: 'text-sky-600 hover:bg-sky-50 hover:text-sky-800',
     emerald: 'text-emerald-600 hover:bg-emerald-50 hover:text-emerald-800',
+    violet: 'text-violet-600 hover:bg-violet-50 hover:text-violet-800',
   }[tone];
   return (
     <button type="button" title={title} aria-label={title} onClick={onClick}

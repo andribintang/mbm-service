@@ -17,6 +17,10 @@ interface Ctx {
   login: (email: string, password: string) => Promise<void>;
   logout: () => void;
   setUser: (u: User) => void;
+  /** Super Admin: masuk sebagai pengguna lain. */
+  impersonate: (uid: string) => Promise<boolean>;
+  /** Kembali ke akun Super Admin dari sesi "Login sebagai". */
+  stopImpersonate: () => Promise<void>;
   refresh: () => Promise<void>;
   /** Jalankan aksi API + toast + refresh data. Mengembalikan hasil atau undefined bila gagal. */
   run: <T>(fn: () => Promise<T>, success?: string) => Promise<T | undefined>;
@@ -107,6 +111,40 @@ export function AppProvider({ children }: { children: ReactNode }) {
     await refresh();
   }, [refresh]);
 
+  // Ganti sesi (token + user) dan buang data/cache milik akun sebelumnya
+  const switchSession = useCallback(async (res: { token: string; user: User }) => {
+    setToken(res.token);
+    setData(EMPTY);
+    versionRef.current = -1;
+    try { localStorage.removeItem(CACHE_KEY); } catch { /* ignore */ }
+    setUser(res.user);
+    await refresh();
+  }, [refresh]);
+
+  const impersonate = useCallback(async (uid: string) => {
+    try {
+      const res = await api<{ token: string; user: User }>(`/auth/impersonate/${uid}`, { method: 'POST' });
+      await switchSession(res);
+      toast(`Anda sekarang masuk sebagai ${res.user.displayName}`, 'info');
+      return true;
+    } catch (e: any) {
+      toast(e?.message || 'Gagal masuk sebagai pengguna', 'error');
+      return false;
+    }
+  }, [switchSession, toast]);
+
+  const stopImpersonate = useCallback(async () => {
+    try {
+      const res = await api<{ token: string; user: User }>('/auth/impersonate/stop', { method: 'POST' });
+      await switchSession(res);
+      toast('Kembali ke akun Super Admin');
+    } catch (e: any) {
+      // Sesi impersonasi kedaluwarsa / tidak sah: keluar total agar aman
+      toast(e?.message || 'Sesi berakhir, silakan login ulang', 'error');
+      logout();
+    }
+  }, [switchSession, toast, logout]);
+
   const run = useCallback(async <T,>(fn: () => Promise<T>, success?: string) => {
     try {
       const out = await fn();
@@ -120,14 +158,14 @@ export function AppProvider({ children }: { children: ReactNode }) {
   }, [refresh, toast]);
 
   const value = useMemo(
-    () => ({ user, authReady, data, loading, login, logout, setUser, refresh, run, toast }),
-    [user, authReady, data, loading, login, logout, refresh, run, toast],
+    () => ({ user, authReady, data, loading, login, logout, setUser, impersonate, stopImpersonate, refresh, run, toast }),
+    [user, authReady, data, loading, login, logout, impersonate, stopImpersonate, refresh, run, toast],
   );
 
   return (
     <AppCtx.Provider value={value}>
       {children}
-      <div className="pointer-events-none fixed inset-x-0 top-3 z-[100] flex flex-col items-center gap-2 px-4">
+      <div className={`pointer-events-none fixed inset-x-0 ${user?.impersonatedBy ? "top-16" : "top-3"} z-[100] flex flex-col items-center gap-2 px-4`}>
         {toasts.map((t) => (
           <div
             key={t.id}

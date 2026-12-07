@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
-import { AlertTriangle, CheckCircle2, Clock3, KeyRound, Pencil, Plus, Power, PowerOff, ShieldCheck, Trash2, UserCheck, UserX, Users } from 'lucide-react';
+import { AlertTriangle, CheckCircle2, Clock3, KeyRound, LogIn, Pencil, Plus, Power, PowerOff, ShieldCheck, Trash2, UserCheck, UserX, Users } from 'lucide-react';
 import { useApp } from '../../lib/store';
 import { api } from '../../lib/api';
 import { cls, formatDateTime } from '../../lib/utils';
@@ -32,6 +32,7 @@ export default function AdminUserManagement() {
   const [reject, setReject] = useState<User | null>(null);
   const [resetPw, setResetPw] = useState<User | null>(null);
   const [del, setDel] = useState<User | null>(null);
+  const [impUser, setImpUser] = useState<User | null>(null);
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const [bulk, setBulk] = useState<null | 'edit' | 'delete'>(null);
   const isSuper = me?.role === 'SUPER_ADMIN';
@@ -141,6 +142,7 @@ export default function AdminUserManagement() {
                 <IconBtn title="Tolak" tone="rose" onClick={() => setReject(u)}><UserX size={14} /></IconBtn>
               </>}
               {tab === 'ACTIVE' && <>
+                {isSuper && u.role !== 'SUPER_ADMIN' && <IconBtn title="Login sebagai pengguna ini" tone="violet" onClick={() => setImpUser(u)}><LogIn size={14} /></IconBtn>}
                 <IconBtn title="Edit" onClick={() => setForm({ ...u })}><Pencil size={14} /></IconBtn>
                 <IconBtn title="Reset password" onClick={() => setResetPw(u)}><KeyRound size={14} /></IconBtn>
                 <IconBtn title="Nonaktifkan" onClick={() => status(u, 'DEACTIVATE')}><PowerOff size={14} /></IconBtn>
@@ -184,6 +186,7 @@ export default function AdminUserManagement() {
       {approve && <ApproveModal user={approve} roles={roles} onClose={() => setApprove(null)} />}
       {reject && <RejectModal user={reject} onClose={() => setReject(null)} />}
       {resetPw && <ResetPwModal user={resetPw} onClose={() => setResetPw(null)} />}
+      {impUser && <ImpersonateModal user={impUser} onClose={() => setImpUser(null)} />}
       {del && (
         <ConfirmModal open danger title="Hapus Pengguna" confirmLabel="Hapus" onClose={() => setDel(null)}
           message={<>Hapus akun <b>{del.displayName}</b> secara permanen?</>}
@@ -294,6 +297,27 @@ function ResetPwModal({ user, onClose }: { user: User; onClose: () => void }) {
       <Field label="Password baru (min. 6)" hint="Sampaikan password baru ke pengguna, lalu minta mereka menggantinya dari menu Profil.">
         <input className="input" value={pw} onChange={(e) => setPw(e.target.value)} />
       </Field>
+    </Modal>
+  );
+}
+
+function ImpersonateModal({ user, onClose }: { user: User; onClose: () => void }) {
+  const { impersonate } = useApp();
+  const [busy, setBusy] = useState(false);
+  return (
+    <Modal open size="sm" onClose={onClose} title={<span className="inline-flex items-center gap-2"><LogIn size={18} className="text-violet-600" />Login sebagai {user.displayName}?</span>}
+      footer={<><button className="btn-secondary" onClick={onClose}>Batal</button>
+        <button className="btn-primary" disabled={busy} onClick={async () => { setBusy(true); if (!(await impersonate(user.uid))) setBusy(false); }}>
+          <LogIn size={15} />{busy ? 'Memproses…' : 'Login sebagai pengguna ini'}</button></>}>
+      <div className="space-y-3 text-sm text-slate-600">
+        <div className="flex items-center gap-2"><RoleBadge role={user.role} /><span>{user.branchName || 'HO / semua cabang'}</span></div>
+        <p>Anda akan melihat dan memakai aplikasi persis seperti <b>{user.displayName}</b>. Gunanya untuk mengecek masalah yang dilaporkan pengguna tanpa meminta password mereka.</p>
+        <ul className="list-disc space-y-1 pl-5 text-xs text-slate-500">
+          <li>Masuk & keluar dicatat di Audit Trail, dan setiap aksi diberi tanda "via Super Admin".</li>
+          <li>Banner kuning di atas layar berisi tombol <b>Kembali ke akun Super Admin</b>.</li>
+          <li>Sesi berakhir otomatis setelah 2 jam.</li>
+        </ul>
+      </div>
     </Modal>
   );
 }
