@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import { useApp, isHORole } from '../lib/store';
 import { api } from '../lib/api';
 import { formatLocalDateID, formatDateTime, getUnitPerformedServiceDate, todayYMD, exportUnits, cls } from '../lib/utils';
-import { Wrench, Pencil, MoveRight, CheckCircle2, XCircle, RotateCcw, History } from 'lucide-react';
+import { Wrench, Pencil, MoveRight, CheckCircle2, XCircle, RotateCcw, History, AlertTriangle } from 'lucide-react';
 import { KENDALA_OPTIONS, MOVE_UNIT_REASONS, type Unit, type UnitStatus } from '../types';
 import { CopyButton, DataTable, Field, Modal, StatusBadge, type Column } from './ui';
 import { ChecklistPicker, useChecklist } from './checklist';
@@ -215,7 +215,11 @@ export function UnitStatusModal({ unit, onClose, initialStatus }: { unit: Unit; 
   const { run, data, user } = useApp();
   const items = useChecklist();
   const [status, setStatus] = useState<UnitStatus>(initialStatus || (unit.status === 'BELUM SERVIS' ? 'SUDAH SERVIS' : unit.status));
-  const mechanics = data.users.filter((x) => x.role === 'MEKANIK' && x.isActive && (!unit.branchId || x.branchId === unit.branchId));
+  const ho = isHORole(user);
+  // Admin HO / Super Admin dapat menetapkan cabang bengkel unit sekaligus saat update status
+  const [branchId, setBranchId] = useState(unit.branchId || '');
+  const branchChanged = ho && branchId !== (unit.branchId || '');
+  const mechanics = data.users.filter((x) => x.role === 'MEKANIK' && x.isActive && (!branchId || x.branchId === branchId));
   const [mechanic, setMechanic] = useState(unit.status === 'SUDAH SERVIS' ? unit.serviceCompletedBy || '' : '');
   const [tglSvc, setTglSvc] = useState(unit.tglSvc || todayYMD());
   const [tglKunjungan, setTglKunjungan] = useState(unit.tanggalKunjungan || todayYMD());
@@ -228,7 +232,8 @@ export function UnitStatusModal({ unit, onClose, initialStatus }: { unit: Unit; 
   const submit = async () => {
     setBusy(true);
     const ok = await run(() => api(`/units/${unit.id}/status`, {
-      body: { status, tglSvc, tanggalKunjungan: tglKunjungan, alasanKendala: alasan, keterangan: ket, checklist, mechanicName: user?.role !== 'MEKANIK' ? mechanic : undefined },
+      body: { status, tglSvc, tanggalKunjungan: tglKunjungan, alasanKendala: alasan, keterangan: ket, checklist, mechanicName: user?.role !== 'MEKANIK' ? mechanic : undefined,
+        ...(branchChanged ? { branchId: branchId || null } : {}) },
     }), 'Status unit diperbarui');
     setBusy(false);
     if (ok) onClose();
@@ -241,6 +246,23 @@ export function UnitStatusModal({ unit, onClose, initialStatus }: { unit: Unit; 
       <div className="mb-3 rounded-lg bg-slate-50 p-3 text-xs text-slate-600">
         {[unit.namaType, unit.nomorSPK, unit.unitMekaar].filter(Boolean).join(' · ')} · Status sekarang: <StatusBadge status={unit.status} />
       </div>
+      {ho && (
+        <div className="mb-4">
+          <Field label="Cabang Bengkel" hint="Unit akan ditetapkan ke cabang ini saat status disimpan.">
+            <select className="input" value={branchId} onChange={(e) => setBranchId(e.target.value)}>
+              <option value="">— Belum dialokasi / bebas diambil —</option>
+              {data.branches.filter((b) => b.isActive !== false || b.id === unit.branchId).map((b) => <option key={b.id} value={b.id}>{b.branchName}</option>)}
+            </select>
+          </Field>
+          {branchChanged && unit.branchId && unit.status !== 'BELUM SERVIS' && (
+            <p className="mt-2 flex items-start gap-2 rounded-lg bg-amber-50 p-2.5 text-xs text-amber-800">
+              <AlertTriangle size={14} className="mt-0.5 shrink-0" />
+              Unit ini sudah dikerjakan {unit.branchName || 'bengkel lain'}. Riwayat servis lama tetap tercatat atas nama bengkel tersebut; unit akan pindah ke cabang baru.
+            </p>
+          )}
+          {branchChanged && <p className="mt-1 text-xs text-slate-500">Perpindahan cabang dicatat di riwayat unit.</p>}
+        </div>
+      )}
       <div className="mb-4 grid grid-cols-3 gap-2">
         {(['SUDAH SERVIS', 'TIDAK DAPAT DISERVIS', 'BELUM SERVIS'] as UnitStatus[]).map((s) => (
           <button key={s} onClick={() => setStatus(s)}

@@ -323,6 +323,12 @@ r.post('/units/:id/status', async (req: AuthedRequest, res) => {
   let action: string;
   try {
     action = await withTx(async (c) => {
+      // Admin HO / Super Admin boleh menetapkan cabang bengkel saat update status (dicatat di riwayat)
+      if (isHO(u) && req.body?.branchId !== undefined) {
+        const bf = await branchFields(req.body.branchId ? String(req.body.branchId) : null, c);
+        if (req.body.branchId && !bf.branchId) throw Object.assign(new Error('Cabang Bengkel tidak ditemukan.'), { status: 400 });
+        await changeBranch(unit, bf, u, 'update status', c);
+      }
       // Servis pertama oleh bengkel = unit menjadi milik bengkel tersebut
       const owned = p.status && p.status !== 'BELUM SERVIS' ? await claimUnit(unit, u, c) : unit;
       Object.assign(unit, { branchId: owned.branchId, branchName: owned.branchName });
