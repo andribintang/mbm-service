@@ -163,10 +163,10 @@ r.get('/branches/public', async (_req, res) => {
 
 /** Data Public TV Dashboard (read-only, tanpa data pribadi PIC). */
 r.get('/public/dashboard', async (_req, res) => {
-  const spks = mapRows(await query('SELECT * FROM spks WHERE isDeleted = 0 ORDER BY createdAt DESC'));
+  const spks = await withPool(mapRows(await query('SELECT * FROM spks WHERE isDeleted = 0 ORDER BY createdAt DESC')));
   const units = await query(
     `SELECT u.id, u.spkId, u.nomorSPK, u.stnkNoPolisi, u.namaType, u.branchId, u.branchName, u.cabangPNM, u.unitMekaar,
-            u.area, u.region, u.status, u.tglSvc, u.tanggalKunjungan, u.alasanKendala, u.updatedByName, u.serviceCompletedAt
+            u.area, u.region, u.status, u.tglSvc, u.tanggalKunjungan, u.alasanKendala, u.serviceCompletedAt
        FROM units u JOIN spks s ON s.id = u.spkId
       WHERE u.isDeleted = 0 AND s.isDeleted = 0`,
   );

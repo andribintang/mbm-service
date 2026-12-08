@@ -66,7 +66,8 @@ export default function AdminDashboard() {
         const e = row(u.branchId);
         e.target++;
         if (u.status === 'SUDAH SERVIS') e.actual++; else if (u.status === 'TIDAK DAPAT DISERVIS') e.gagal++;
-      } else {
+      } else if (u.status === 'BELUM SERVIS') {
+        // Unit tanpa cabang yang sudah diproses (mis. Admin HO tanpa kolom bengkel) tidak lagi bisa diambil
         const pool = poolOf.get(u.spkId || '') || [];
         pool.forEach((b) => { row(b).target += 1 / pool.length; });
       }

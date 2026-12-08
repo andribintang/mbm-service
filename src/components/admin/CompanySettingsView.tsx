@@ -61,7 +61,7 @@ export default function CompanySettingsView() {
         </div>
         <div className="rounded-lg bg-slate-50 p-3 text-sm">
           <span className="label">Tautan Public Dashboard (Layar TV)</span>
-          <div className="flex items-center gap-2 font-mono text-brand-700">{publicUrl}<CopyButton text={publicUrl} /></div>
+          <div className="flex items-center gap-2 font-mono text-brand-700"><a href={publicUrl} target="_blank" rel="noopener" className="hover:underline">{publicUrl}</a><CopyButton text={publicUrl} /></div>
         </div>
       </div>
       {user?.role === 'SUPER_ADMIN' && <DataCleanup />}

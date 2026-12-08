@@ -41,13 +41,16 @@ export default function App() {
     setInstallMode(isInstallRoute());
   };
 
+  // Dashboard publik selalu dibuka di tab baru agar aplikasi tetap terbuka
+  const openPublic = () => window.open('/dashboard/public', '_blank', 'noopener');
+
   if (installMode) return <Suspense fallback={<Splash />}><InstallPage onLogin={() => go('/')} /></Suspense>;
   if (publicMode) return <Suspense fallback={<Splash />}><PublicDashboard onExit={() => go('/')} /></Suspense>;
   if (!authReady) return <Splash />;
-  if (!user) return <LoginScreen onOpenPublic={() => go('/dashboard/public')} />;
+  if (!user) return <LoginScreen onOpenPublic={openPublic} />;
   const app = (
     <Suspense fallback={<Splash />}>
-      {user.role === 'MEKANIK' ? <MechanicApp /> : <AdminApp onOpenPublic={() => go('/dashboard/public')} />}
+      {user.role === 'MEKANIK' ? <MechanicApp /> : <AdminApp onOpenPublic={openPublic} />}
     </Suspense>
   );
   if (!user.impersonatedBy) return app;
