@@ -8,10 +8,29 @@ import { Modal, PageHeader, ProgressBar, SPKStatusBadge, StatCard } from '../ui'
 import { UnitTable } from '../units';
 import IncompleteUnitsModal from './IncompleteUnitsModal';
 
-export function KPIDataTableModal({ title, units, onClose }: { title: string; units: Unit[]; onClose: () => void }) {
+export type KpiGroup = { key: string; label: string; units: Unit[]; note?: ReactNode };
+
+/** Modal tabel unit. `groups` opsional: tampilkan filter segmen (mis. milik cabang vs bebas diambil). */
+export function KPIDataTableModal({ title, units, groups, note, onClose }: { title: string; units: Unit[]; groups?: KpiGroup[]; note?: ReactNode; onClose: () => void }) {
+  const [tab, setTab] = useState('all');
+  const active = groups?.find((g) => g.key === tab);
+  const rows = active ? active.units : units;
   return (
     <Modal open onClose={onClose} title={`${title} (${units.length})`} size="full">
-      <UnitTable units={units} exportName={title.toLowerCase().replace(/\s+/g, '-')} />
+      {note && <div className="mb-3 rounded-xl border border-sky-200 bg-sky-50 p-3 text-xs text-sky-900">{note}</div>}
+      {groups && groups.length > 0 && (
+        <div className="mb-3 flex flex-wrap gap-1.5">
+          {[{ key: 'all', label: 'Semua', units } as KpiGroup, ...groups].map((g) => (
+            <button key={g.key} type="button" onClick={() => setTab(g.key)}
+              className={cls('rounded-full px-3 py-1 text-xs font-semibold ring-1 transition',
+                tab === g.key ? 'bg-brand-600 text-white ring-brand-600' : 'bg-white text-slate-600 ring-slate-200 hover:bg-slate-50')}>
+              {g.label} <span className="tabular-nums opacity-80">({g.units.length.toLocaleString('id-ID')})</span>
+            </button>
+          ))}
+        </div>
+      )}
+      {active?.note && <p className="mb-2 text-xs text-slate-500">{active.note}</p>}
+      <UnitTable units={rows} exportName={`${title}${active ? `-${active.label}` : ''}`.toLowerCase().replace(/\s+/g, '-')} />
     </Modal>
   );
 }
@@ -20,7 +39,10 @@ export function useScopedUnits(scope: 'active' | 'all', branchId: string) {
   const { data } = useApp();
   return useMemo(() => {
     const activeSpk = new Set(data.spks.filter((s) => scope === 'all' || !['CLOSED', 'NON AKTIF'].includes(s.statusSPK)).map((s) => s.id));
-    return data.units.filter((u) => activeSpk.has(u.spkId || '') && (!branchId || u.branchId === branchId));
+    // Filter cabang: unit milik cabang + unit "bebas diambil" (belum servis, tanpa cabang) dari SPK yang menugaskan cabang itu
+    const poolSpk = new Set(branchId ? data.spks.filter((s) => (s.poolBranches || []).includes(branchId)).map((s) => s.id) : []);
+    return data.units.filter((u) => activeSpk.has(u.spkId || '') && (!branchId || u.branchId === branchId
+      || (!u.branchId && u.status === 'BELUM SERVIS' && poolSpk.has(u.spkId || ''))));
   }, [data.units, data.spks, scope, branchId]);
 }
 
@@ -28,7 +50,7 @@ export default function AdminDashboard() {
   const { data, user } = useApp();
   const [scope, setScope] = useState<'active' | 'all'>('active');
   const [branchId, setBranchId] = useState('');
-  const [kpi, setKpi] = useState<{ title: string; units: Unit[] } | null>(null);
+  const [kpi, setKpi] = useState<{ title: string; units: Unit[]; groups?: KpiGroup[]; note?: ReactNode } | null>(null);
   const [showIncomplete, setShowIncomplete] = useState(false);
   const units = useScopedUnits(scope, branchId);
   const ho = isHORole(user);
@@ -72,9 +94,29 @@ export default function AdminDashboard() {
         pool.forEach((b) => { row(b).target += 1 / pool.length; });
       }
     }
-    return [...m.values()].map((e) => ({ ...e, target: Math.round(e.target * 10) / 10, pct: pct(e.actual, e.target) }))
+    // Dengan filter cabang, unit bebas diambil juga dibagi ke bengkel lain: tampilkan baris cabang terpilih saja
+    return [...m.values()].filter((e) => !branchId || e.id === branchId).map((e) => ({ ...e, target: Math.round(e.target * 10) / 10, pct: pct(e.actual, e.target) }))
       .sort((a, b) => b.target - a.target);
   }, [units, data.spks, data.branches]);
+  // Klik baris target: unit milik cabang + unit "bebas diambil" dari SPK yang menugaskan cabang ini,
+  // agar cabang yang targetnya seluruhnya dari pool (mis. belum ambil unit) tetap menampilkan datanya.
+  const openBranchTarget = (e: { id: string; name: string; target: number }) => {
+    const poolOf = new Map(data.spks.map((s) => [s.id, s.poolBranches || []]));
+    const own = units.filter((u) => u.branchId === e.id);
+    const free = units.filter((u) => !u.branchId && u.status === 'BELUM SERVIS' && (poolOf.get(u.spkId || '') || []).includes(e.id));
+    const share = Math.round(free.reduce((a, u) => a + 1 / (poolOf.get(u.spkId || '') || [1]).length, 0) * 10) / 10;
+    const n = (x: number) => x.toLocaleString('id-ID');
+    setKpi({
+      title: `Target ${e.name}`,
+      units: [...own, ...free],
+      note: <>Target <b>{n(e.target)}</b> = <b>{n(own.length)}</b> unit milik cabang + bagian rata <b>{n(share)}</b> dari <b>{n(free.length)}</b> unit “bebas diambil”.
+        Unit bebas diambil belum dikerjakan bengkel mana pun dan juga bisa diambil bengkel lain yang ditugaskan di SPK yang sama; begitu diservis, unit pindah ke cabang yang mengerjakannya.</>,
+      groups: [
+        { key: 'own', label: 'Milik cabang', units: own },
+        { key: 'free', label: 'Bebas diambil', units: free, note: 'Unit di SPK multi-bengkel yang belum diambil. Kolom Bengkel menampilkan “Bebas diambil”; arahkan kursor untuk melihat bengkel yang bisa mengerjakan.' },
+      ],
+    });
+  };
   const totalTarget = targets.reduce((a, e) => a + e.target, 0);
   const totalActual = targets.reduce((a, e) => a + e.actual, 0);
 
@@ -267,7 +309,7 @@ export default function AdminDashboard() {
                 <tbody>
                   {targets.map((e) => (
                     <tr key={e.id} className="cursor-pointer border-t border-slate-100 hover:bg-slate-50"
-                      onClick={() => setKpi({ title: `Unit ${e.name}`, units: units.filter((u) => u.branchId === e.id) })}>
+                      onClick={() => openBranchTarget(e)}>
                       <td className="py-2 pr-3 font-semibold">{e.name}</td>
                       <td className="px-3 text-right tabular-nums">{e.target.toLocaleString('id-ID')}</td>
                       <td className="px-3 text-right font-bold tabular-nums text-emerald-600">{e.actual.toLocaleString('id-ID')}</td>
@@ -377,7 +419,7 @@ export default function AdminDashboard() {
         </div>
       </div>
 
-      {kpi && <KPIDataTableModal title={kpi.title} units={kpi.units} onClose={() => setKpi(null)} />}
+      {kpi && <KPIDataTableModal title={kpi.title} units={kpi.units} groups={kpi.groups} note={kpi.note} onClose={() => setKpi(null)} />}
       {showIncomplete && <IncompleteUnitsModal units={incomplete} onClose={() => setShowIncomplete(false)} />}
     </div>
   );
