@@ -284,6 +284,111 @@ r.post('/unit-requests/:id/review', ADMINS, async (req: AuthedRequest, res) => {
   res.json({ ok: true });
 });
 
+// ---------- AKSI MASSAL VERIFIKASI MOTOR BARU ----------
+type Skip = { name: string; reason: string };
+async function bulkRequestTargets(req: AuthedRequest) {
+  const ids: string[] = Array.isArray(req.body?.ids) ? [...new Set<string>(req.body.ids.map(String))].slice(0, 1000) : [];
+  if (!ids.length) return { rows: [] as any[], skipped: [] as Skip[] };
+  const all = await query<any>(`SELECT id, unitId, spkId, stnkNoPolisi, noMesin, unitMekaarId, branchId, requestStatus FROM unit_requests WHERE id IN (${ids.map(() => '?').join(',')})`, ids);
+  const skipped: Skip[] = [];
+  const rows = all.filter((x) => {
+    if (!canAccessBranch(req.user!, x.branchId)) { skipped.push({ name: x.stnkNoPolisi, reason: 'bukan data cabang Anda' }); return false; }
+    return true;
+  });
+  return { rows, skipped };
+}
+const platesOf = (rows: any[]) => rows.slice(0, 20).map((x) => x.stnkNoPolisi).join(', ') + (rows.length > 20 ? ', …' : '');
+
+/** Setujui / tolak banyak pendaftaran sekaligus. Yang belum lengkap dilewati saat disetujui. */
+r.post('/unit-requests/bulk-review', ADMINS, async (req: AuthedRequest, res) => {
+  const u = req.user!;
+  const action = String(req.body?.action || '');
+  if (!['APPROVE', 'REJECT'].includes(action)) return res.status(400).json({ error: 'Aksi tidak dikenal.' });
+  const notes = String(req.body?.notes || '').trim() || null;
+  if (action === 'REJECT' && !notes) return res.status(400).json({ error: 'Isi alasan penolakan.' });
+  const { rows: all, skipped } = await bulkRequestTargets(req);
+  const target = action === 'APPROVE' ? 'APPROVED' : 'REJECTED';
+  const rows = all.filter((x) => {
+    if (x.requestStatus === target) { skipped.push({ name: x.stnkNoPolisi, reason: action === 'APPROVE' ? 'sudah disetujui' : 'sudah ditolak' }); return false; }
+    if (action === 'APPROVE' && (!x.noMesin || !x.unitMekaarId)) {
+      skipped.push({ name: x.stnkNoPolisi, reason: `belum lengkap (${[!x.noMesin && 'No. Mesin', !x.unitMekaarId && 'Unit Mekaar'].filter(Boolean).join(', ')})` });
+      return false;
+    }
+    return true;
+  });
+  if (!rows.length) return res.status(400).json({ error: 'Tidak ada data yang bisa diproses.', skipped });
+  const t = now();
+  await withTx(async (c) => {
+    const ids = rows.map((x) => x.id);
+    await exec(`UPDATE unit_requests SET requestStatus = ?, reviewedByName = ?, reviewedAt = ?, reviewNotes = ?, updatedAt = ? WHERE id IN (${ids.map(() => '?').join(',')})`,
+      [target, u.displayName, t, notes, t, ...ids], c);
+    const unitIds = rows.filter((x) => x.unitId && (action === 'REJECT' || x.requestStatus === 'REJECTED')).map((x) => x.unitId);
+    if (unitIds.length) {
+      await exec(`UPDATE units SET isDeleted = ?, updatedAt = ? WHERE id IN (${unitIds.map(() => '?').join(',')})`, [action === 'REJECT' ? 1 : 0, t, ...unitIds], c);
+    }
+    for (const spkId of new Set(rows.filter((x) => x.unitId && x.spkId).map((x) => x.spkId))) await recalcSPK(spkId, c);
+  });
+  await logActivity(u, action === 'APPROVE' ? 'BULK_APPROVE_NEW_UNIT' : 'BULK_REJECT_NEW_UNIT', 'unit_requests', null,
+    `${action === 'APPROVE' ? 'Menyetujui' : 'Menolak'} massal ${rows.length} motor baru: ${platesOf(rows)}${notes ? ' — ' + notes : ''}`);
+  await bumpVersion();
+  res.json({ ok: true, updated: rows.length, skipped });
+});
+
+/** Ubah Cabang Bengkel (HO) dan/atau Unit Mekaar banyak pendaftaran sekaligus; data unit ikut diperbarui. */
+r.post('/unit-requests/bulk-update', ADMINS, async (req: AuthedRequest, res) => {
+  const u = req.user!;
+  const d = req.body?.data || {};
+  const setBranch = d.branchId !== undefined;
+  if (setBranch && !isHO(u)) return res.status(403).json({ error: 'Hanya Admin HO yang dapat mengubah Cabang Bengkel.' });
+  if (!setBranch && !d.unitMekaarId) return res.status(400).json({ error: 'Pilih data yang akan diubah.' });
+  const { rows: all, skipped } = await bulkRequestTargets(req);
+  const rows = all.filter((x) => {
+    if (x.requestStatus === 'REJECTED') { skipped.push({ name: x.stnkNoPolisi, reason: 'sudah ditolak' }); return false; }
+    return true;
+  });
+  if (!rows.length) return res.status(400).json({ error: 'Tidak ada data yang bisa diubah.', skipped });
+  const t = now();
+  try {
+    await withTx(async (c) => {
+      const reqPatch: any = { updatedAt: t };
+      const unitPatch: any = { updatedBy: u.uid, updatedByName: u.displayName, updatedAt: t };
+      if (d.unitMekaarId) {
+        const um = await one<any>('SELECT * FROM master_unit_mekaar WHERE id = ?', [String(d.unitMekaarId)], c);
+        if (!um) throw Object.assign(new Error('Unit Mekaar tidak ditemukan.'), { status: 400 });
+        Object.assign(reqPatch, { unitMekaarId: um.id, unitMekaar: um.unitMekaarName, cabangPNM: um.cabangPNM || null });
+        Object.assign(unitPatch, {
+          unitMekaarId: um.id, unitMekaar: um.unitMekaarName, cabangPNM: um.cabangPNM || null,
+          picMekaar: um.picMekaar || null, contactPerson: um.contactPerson || null, region: um.region || null, area: um.area || null,
+        });
+      }
+      if (setBranch) {
+        const branch = d.branchId ? await one<any>('SELECT * FROM master_branches WHERE id = ?', [String(d.branchId)], c) : null;
+        if (d.branchId && !branch) throw Object.assign(new Error('Cabang Bengkel tidak ditemukan.'), { status: 400 });
+        Object.assign(reqPatch, { branchId: branch?.id ?? null, branchName: branch?.branchName ?? null });
+        Object.assign(unitPatch, {
+          branchId: branch?.id ?? null, branchName: branch?.branchName ?? null, bengkel: branch?.branchName ?? null,
+          assignmentStatus: branch ? 'ASSIGNED' : 'UNASSIGNED',
+        });
+      }
+      const ids = rows.map((x) => x.id);
+      const sets = (o: any) => Object.keys(o).map((k) => `\`${k}\` = ?`).join(', ');
+      await exec(`UPDATE unit_requests SET ${sets(reqPatch)} WHERE id IN (${ids.map(() => '?').join(',')})`, [...Object.values(reqPatch), ...ids], c);
+      const unitIds = rows.filter((x) => x.unitId).map((x) => x.unitId);
+      if (unitIds.length) {
+        await exec(`UPDATE units SET ${sets(unitPatch)} WHERE id IN (${unitIds.map(() => '?').join(',')})`, [...Object.values(unitPatch), ...unitIds], c);
+        for (const spkId of new Set(rows.filter((x) => x.unitId && x.spkId).map((x) => x.spkId))) await recalcSPK(spkId, c);
+      }
+    });
+  } catch (e: any) {
+    if (e?.status) return res.status(e.status).json({ error: e.message });
+    throw e;
+  }
+  const what = [d.unitMekaarId && 'Unit Mekaar', setBranch && 'Cabang Bengkel'].filter(Boolean).join(' & ');
+  await logActivity(u, 'BULK_UPDATE_NEW_UNIT', 'unit_requests', null, `Ubah ${what} massal ${rows.length} motor baru: ${platesOf(rows)}`);
+  await bumpVersion();
+  res.json({ ok: true, updated: rows.length, skipped });
+});
+
 /** Data ringan untuk /data (tanpa foto). */
 export async function loadExtras(u: any) {
   const checklistItems = (await query<any>('SELECT * FROM master_checklist ORDER BY sortOrder, itemName')).map(mapChecklist);
