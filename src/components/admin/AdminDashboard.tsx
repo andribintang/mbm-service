@@ -39,7 +39,10 @@ export function useScopedUnits(scope: 'active' | 'all', branchId: string) {
   const { data } = useApp();
   return useMemo(() => {
     const activeSpk = new Set(data.spks.filter((s) => scope === 'all' || !['CLOSED', 'NON AKTIF'].includes(s.statusSPK)).map((s) => s.id));
-    return data.units.filter((u) => activeSpk.has(u.spkId || '') && (!branchId || u.branchId === branchId));
+    // Filter cabang: unit milik cabang + unit "bebas diambil" (belum servis, tanpa cabang) dari SPK yang menugaskan cabang itu
+    const poolSpk = new Set(branchId ? data.spks.filter((s) => (s.poolBranches || []).includes(branchId)).map((s) => s.id) : []);
+    return data.units.filter((u) => activeSpk.has(u.spkId || '') && (!branchId || u.branchId === branchId
+      || (!u.branchId && u.status === 'BELUM SERVIS' && poolSpk.has(u.spkId || ''))));
   }, [data.units, data.spks, scope, branchId]);
 }
 
@@ -91,7 +94,8 @@ export default function AdminDashboard() {
         pool.forEach((b) => { row(b).target += 1 / pool.length; });
       }
     }
-    return [...m.values()].map((e) => ({ ...e, target: Math.round(e.target * 10) / 10, pct: pct(e.actual, e.target) }))
+    // Dengan filter cabang, unit bebas diambil juga dibagi ke bengkel lain: tampilkan baris cabang terpilih saja
+    return [...m.values()].filter((e) => !branchId || e.id === branchId).map((e) => ({ ...e, target: Math.round(e.target * 10) / 10, pct: pct(e.actual, e.target) }))
       .sort((a, b) => b.target - a.target);
   }, [units, data.spks, data.branches]);
   // Klik baris target: unit milik cabang + unit "bebas diambil" dari SPK yang menugaskan cabang ini,
