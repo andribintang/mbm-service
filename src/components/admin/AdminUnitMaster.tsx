@@ -9,6 +9,7 @@ import { useChecklist } from '../checklist';
 import BulkStatusUpdate from './BulkStatusUpdate';
 import { MoveUnitModal, UnitFormModal, UnitTable } from '../units';
 import IncompleteUnitsModal from './IncompleteUnitsModal';
+import { MekaarPicker } from '../MekaarPicker';
 
 export default function AdminUnitMaster() {
   const { data, user } = useApp();
@@ -27,7 +28,7 @@ export default function AdminUnitMaster() {
   const base = useMemo(() => data.units.filter((u) =>
     (!onlyActive || spk || activeSpk.has(u.spkId || '')) &&
     (!branch || (branch === '__none' ? !u.branchId : u.branchId === branch)) &&
-    (!mekaar || (u.unitMekaar || '').toLowerCase().includes(mekaar.toLowerCase())) &&
+    (!mekaar || u.unitMekaarId === mekaar) &&
     (!spk || u.spkId === spk)), [data.units, branch, mekaar, spk, onlyActive, activeSpk]);
   const units = useMemo(() => base.filter((u) => !status || u.status === status), [base, status]);
   const count = (s: string) => base.filter((u) => u.status === s).length;
@@ -70,10 +71,7 @@ export default function AdminUnitMaster() {
             {data.branches.map((b) => <option key={b.id} value={b.id}>{b.branchName}</option>)}
           </select>
         )}
-        <div>
-          <input className="input" list="mekaar-filter" placeholder="Filter Unit Mekaar…" value={mekaar} onChange={(e) => setMekaar(e.target.value)} />
-          <datalist id="mekaar-filter">{data.unitMekaar.map((m) => <option key={m.id} value={m.unitMekaarName} />)}</datalist>
-        </div>
+        <MekaarPicker value={mekaar} onChange={setMekaar} emptyLabel="Semua Unit Mekaar" includeInactive />
         <select className="input" value={spk} onChange={(e) => setSpk(e.target.value)}>
           <option value="">Semua SPK</option>{data.spks.map((s) => <option key={s.id} value={s.id}>{s.nomorSPK}</option>)}
         </select>
