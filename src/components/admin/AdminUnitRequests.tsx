@@ -4,6 +4,7 @@ import { useApp, isHORole } from '../../lib/store';
 import { api } from '../../lib/api';
 import { cls, compressImage, exportRows, formatDateTime, todayYMD } from '../../lib/utils';
 import type { UnitRequest } from '../../types';
+import { MekaarPicker } from '../MekaarPicker';
 import { BulkBar, BulkBtn, DataTable, Field, IconBtn, Modal, NamePreview, PageHeader, StackCell, StatTiles, StatusBadge, Tabs } from '../ui';
 
 type Tab = 'PENDING' | 'APPROVED' | 'REJECTED';
@@ -266,10 +267,7 @@ function BulkEditModal({ rows, ho, onClose, onDone }: { rows: UnitRequest[]; ho:
       <SelectionBox rows={rows} />
       <div className="grid gap-3 sm:grid-cols-2">
         <Field label="Kantor Mekaar (Unit Mekaar) baru" hint="Data PIC, Cabang PNM, Region & Area unit ikut diperbarui.">
-          <select className="input" value={mekaar} onChange={(e) => setMekaar(e.target.value)}>
-            <option value="">Tidak diubah</option>
-            {data.unitMekaar.filter((m) => m.isActive !== false).map((m) => <option key={m.id} value={m.id}>{m.unitMekaarName}{m.cabangPNM ? ` — ${m.cabangPNM}` : ''}</option>)}
-          </select>
+          <MekaarPicker value={mekaar} onChange={setMekaar} emptyLabel="Tidak diubah" />
         </Field>
         {ho && (
           <Field label="Cabang Bengkel baru">
@@ -367,10 +365,7 @@ function CompleteModal({ req, onClose }: { req: UnitRequest; onClose: () => void
       <div className="grid gap-3 sm:grid-cols-2">
         <Field label="No. Mesin *"><input className="input font-mono uppercase" value={f.noMesin} onChange={(e) => set('noMesin', e.target.value)} /></Field>
         <Field label="Unit Mekaar *">
-          <select className="input" value={f.unitMekaarId} onChange={(e) => set('unitMekaarId', e.target.value)}>
-            <option value="">— Pilih —</option>
-            {data.unitMekaar.filter((m) => m.isActive !== false || m.id === f.unitMekaarId).map((m) => <option key={m.id} value={m.id}>{m.unitMekaarName}</option>)}
-          </select>
+          <MekaarPicker value={f.unitMekaarId} onChange={(id) => set('unitMekaarId', id)} invalid={!f.unitMekaarId} />
         </Field>
         <Field label="No. Rangka"><input className="input font-mono uppercase" value={f.noRangka} onChange={(e) => set('noRangka', e.target.value)} /></Field>
         <Field label="Tipe"><input className="input" value={f.namaType} onChange={(e) => set('namaType', e.target.value)} /></Field>

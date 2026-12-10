@@ -6,6 +6,7 @@ import { Wrench, Pencil, MoveRight, CheckCircle2, XCircle, RotateCcw, History, A
 import { KENDALA_OPTIONS, MOVE_UNIT_REASONS, type Unit, type UnitStatus } from '../types';
 import { CopyButton, DataTable, Field, Modal, StatusBadge, type Column } from './ui';
 import { ChecklistPicker, useChecklist } from './checklist';
+import { MekaarPicker } from './MekaarPicker';
 
 /** Nama bengkel unit; unit tanpa cabang di SPK yang punya bengkel ditugaskan = "Bebas diambil". */
 function BranchCell({ unit }: { unit: Unit }) {
@@ -310,10 +311,8 @@ export function UnitStatusModal({ unit, onClose, initialStatus }: { unit: Unit; 
 export function MoveUnitModal({ unit, units, onClose }: { unit?: Unit; units?: Unit[]; onClose: () => void }) {
   const { data, run } = useApp();
   const [target, setTarget] = useState('');
-  const [q, setQ] = useState('');
   const [reason, setReason] = useState('');
   const [notes, setNotes] = useState('');
-  const options = data.unitMekaar.filter((m) => m.isActive && m.id !== unit?.unitMekaarId && m.unitMekaarName.toLowerCase().includes(q.toLowerCase())).slice(0, 100);
   const submit = async () => {
     const ok = units
       ? await run(() => api('/units/bulk-move', { body: { ids: units.map((u) => u.id), unitMekaarId: target, reason, notes } }), `${units.length} unit dipindahkan`)
@@ -325,15 +324,7 @@ export function MoveUnitModal({ unit, units, onClose }: { unit?: Unit; units?: U
       footer={<><button className="btn-secondary" onClick={onClose}>Batal</button>
         <button className="btn-primary" disabled={!target || !reason} onClick={submit}>Pindahkan</button></>}>
       {unit && <p className="mb-3 text-sm text-slate-600">Kantor Mekaar saat ini: <b>{unit.unitMekaar || '-'}</b></p>}
-      <Field label="Cari Unit Mekaar tujuan"><input className="input" value={q} onChange={(e) => setQ(e.target.value)} placeholder="Ketik nama unit Mekaar…" /></Field>
-      <div className="mt-2 max-h-48 overflow-y-auto rounded-lg border border-slate-200">
-        {options.map((m) => (
-          <button key={m.id} onClick={() => setTarget(m.id)} className={cls('block w-full px-3 py-2 text-left text-sm hover:bg-slate-50', target === m.id && 'bg-brand-50 font-semibold text-brand-700')}>
-            {m.unitMekaarName} <span className="text-xs text-slate-400">{m.cabangPNM}</span>
-          </button>
-        ))}
-        {!options.length && <p className="p-3 text-sm text-slate-400">Tidak ditemukan.</p>}
-      </div>
+      <Field label="Unit Mekaar tujuan *"><MekaarPicker value={target} onChange={setTarget} excludeId={unit?.unitMekaarId} /></Field>
       <Field label="Alasan *" className="mt-3">
         <select className="input" value={reason} onChange={(e) => setReason(e.target.value)}>
           <option value="">— Pilih alasan —</option>
@@ -389,10 +380,8 @@ export function UnitFormModal({ unit, defaultSpkId, onClose }: { unit?: Unit; de
         {inp('picBengkel', 'PIC Bengkel')}{inp('noTelp', 'No. Telp PIC')}
         {!unit && (
           <Field label="Unit Mekaar">
-            <select className="input" value={f.unitMekaarId || ''} onChange={(e) => set('unitMekaarId', e.target.value)}>
-              <option value="">— Pilih —</option>
-              {data.unitMekaar.map((m) => <option key={m.id} value={m.id}>{m.unitMekaarName}</option>)}
-            </select>
+            <MekaarPicker value={f.unitMekaarId || ''} emptyLabel="— Belum dipilih —"
+              onChange={(id) => set('unitMekaarId', id)} />
           </Field>
         )}
         <Field label="Cabang PNM">

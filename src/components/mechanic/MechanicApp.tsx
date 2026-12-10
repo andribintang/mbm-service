@@ -12,6 +12,7 @@ import { ChecklistPicker, missingRequired, useChecklist } from '../checklist';
 import { CopyButton, Field, ProgressBar, StatusBadge } from '../ui';
 import { MoveUnitModal } from '../units';
 import { ProfileModal } from '../ProfileModal';
+import { Highlight, searchMekaar } from '../MekaarPicker';
 
 type Screen =
   | { name: 'home' } | { name: 'spks' } | { name: 'motors'; spkId: string } | { name: 'scan' } | { name: 'detail'; unitId: string }
@@ -521,9 +522,10 @@ function MechanicRegisterUnit({ plate, back, done }: { plate?: string; back: () 
   const mekaarList = useMemo(() => {
     const freq = new Map<string, number>();
     data.units.forEach((u) => u.unitMekaarId && freq.set(u.unitMekaarId, (freq.get(u.unitMekaarId) || 0) + 1));
-    const term = q.toLowerCase().trim();
-    return data.unitMekaar.filter((m) => m.isActive && (!term || `${m.unitMekaarName} ${m.cabangPNM || ''}`.toLowerCase().includes(term)))
-      .sort((a, b) => (freq.get(b.id) || 0) - (freq.get(a.id) || 0) || a.unitMekaarName.localeCompare(b.unitMekaarName)).slice(0, 40);
+    const active = data.unitMekaar.filter((m) => m.isActive);
+    // Dengan kata kunci: urut berdasarkan kecocokan fuzzy; tanpa kata kunci: yang paling sering di cabang dulu
+    if (q.trim()) return searchMekaar(active, q, 40).map((h) => h.m);
+    return active.sort((a, b) => (freq.get(b.id) || 0) - (freq.get(a.id) || 0) || a.unitMekaarName.localeCompare(b.unitMekaarName)).slice(0, 40);
   }, [data.unitMekaar, data.units, q]);
   const chosen = data.unitMekaar.find((m) => m.id === f.unitMekaarId);
   const valid = plateKey(f.stnkNoPolisi).length >= 3 && f.noMesin.trim() && f.unitMekaarId && f.reason;
@@ -556,11 +558,12 @@ function MechanicRegisterUnit({ plate, back, done }: { plate?: string; back: () 
             </div>
           ) : (
             <>
-              <div className="relative"><Search size={16} className="absolute left-2.5 top-3 text-slate-400" /><input className="input pl-8" value={q} onChange={(e) => setQ(e.target.value)} placeholder="Cari nama kantor Mekaar…" /></div>
+              <div className="relative"><Search size={16} className="absolute left-2.5 top-3 text-slate-400" /><input className="input pl-8" value={q} onChange={(e) => setQ(e.target.value)} placeholder="Ketik nama kantor, Cabang PNM, area…" /></div>
               <div className="mt-2 max-h-56 divide-y divide-slate-100 overflow-y-auto rounded-xl border border-slate-200">
                 {mekaarList.map((m) => (
                   <button key={m.id} onClick={() => set('unitMekaarId', m.id)} className="block w-full px-3 py-2.5 text-left text-sm active:bg-slate-50">
-                    <b>{m.unitMekaarName}</b> <span className="text-xs text-slate-400">{m.cabangPNM}</span>
+                    <b><Highlight text={m.unitMekaarName} q={q} /></b>
+                    <div className="text-xs text-slate-400"><Highlight text={[m.cabangPNM, m.area].filter(Boolean).join(' · ') || '-'} q={q} /></div>
                   </button>
                 ))}
                 {!mekaarList.length && <p className="p-3 text-sm text-slate-400">Tidak ditemukan. Hubungi Admin untuk menambah kantor Mekaar.</p>}
