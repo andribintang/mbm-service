@@ -1,4 +1,5 @@
 import type { Request, Response, NextFunction } from 'express';
+import crypto from 'node:crypto';
 import jwt from 'jsonwebtoken';
 import { one, mapRow } from './db';
 import type { Role, User } from '../src/types';
@@ -20,13 +21,27 @@ export interface AuthedRequest extends Request {
 /** Sesi impersonasi sengaja dibuat singkat. */
 export const IMPERSONATE_EXPIRES = '2h';
 
-export const signToken = (uid: string) => jwt.sign({ uid }, SECRET, { expiresIn: EXPIRES });
-export const signImpersonationToken = (targetUid: string, superUid: string) =>
-  jwt.sign({ uid: targetUid, imp: superUid }, SECRET, { expiresIn: IMPERSONATE_EXPIRES });
+/**
+ * Sidik password di dalam token: begitu password direset/diganti, semua token lama akun itu tidak berlaku.
+ * Token yang terbit sebelum fitur ini tidak punya sidik dan tetap sah sampai kedaluwarsa (maks. 7 hari).
+ */
+const pwMark = (passwordHash: string) => crypto.createHmac('sha256', SECRET).update(passwordHash).digest('base64url').slice(0, 16);
+async function currentMark(uid: string) {
+  const row = await one<{ passwordHash: string }>('SELECT passwordHash FROM users WHERE uid = ?', [uid]);
+  return pwMark(row?.passwordHash || '');
+}
+export const signToken = async (uid: string) => jwt.sign({ uid, pw: await currentMark(uid) }, SECRET, { expiresIn: EXPIRES });
+/** Terikat ke password Super Admin, bukan password akun yang dimasuki. */
+export const signImpersonationToken = async (targetUid: string, superUid: string) =>
+  jwt.sign({ uid: targetUid, imp: superUid, pw: await currentMark(superUid) }, SECRET, { expiresIn: IMPERSONATE_EXPIRES });
 
-async function loadActiveUser(uid: string) {
+class SessionError extends Error {}
+
+/** `mark`: sidik password dari token; undefined = tidak diperiksa. */
+async function loadActiveUser(uid: string, mark?: string) {
   const row = await one('SELECT * FROM users WHERE uid = ?', [uid]);
   if (!row) return null;
+  if (mark !== undefined && mark !== pwMark(row.passwordHash)) throw new SessionError('password sudah diganti');
   const user = mapRow<User & { passwordHash?: string }>(row);
   delete user.passwordHash;
   return user as User;
@@ -42,16 +57,16 @@ export async function authenticate(req: AuthedRequest, res: Response, next: Next
   const token = h.startsWith('Bearer ') ? h.slice(7) : null;
   if (!token) return res.status(401).json({ error: 'Silakan login terlebih dahulu.' });
   try {
-    const payload = jwt.verify(token, SECRET) as { uid: string; imp?: string };
+    const payload = jwt.verify(token, SECRET) as { uid: string; imp?: string; pw?: string };
     let impersonator: User | null = null;
     if (payload.imp) {
       // Impersonasi hanya sah selama Super Admin asli masih aktif & tetap Super Admin
-      impersonator = await loadActiveUser(payload.imp);
+      impersonator = await loadActiveUser(payload.imp, payload.pw);
       if (!impersonator || !isUsable(impersonator) || impersonator.role !== 'SUPER_ADMIN') {
         return res.status(401).json({ error: 'Sesi "Login sebagai" tidak berlaku lagi. Silakan login ulang.' });
       }
     }
-    const user = await loadActiveUser(payload.uid);
+    const user = await loadActiveUser(payload.uid, payload.imp ? undefined : payload.pw);
     if (!user) return res.status(401).json({ error: 'Akun tidak ditemukan.' });
     if (!isUsable(user)) {
       if (impersonator) return res.status(401).json({ error: 'Akun yang Anda masuki sudah tidak aktif. Silakan login ulang.' });
@@ -63,7 +78,12 @@ export async function authenticate(req: AuthedRequest, res: Response, next: Next
     }
     req.user = user;
     next();
-  } catch {
+  } catch (e) {
+    // Database sesaat tidak menjawab bukan berarti sesi habis: jangan keluarkan pengguna
+    if (!(e instanceof SessionError || e instanceof jwt.JsonWebTokenError)) {
+      console.error('[auth]', e);
+      return res.status(503).json({ error: 'Server sedang sibuk, coba lagi sebentar.' });
+    }
     return res.status(401).json({ error: 'Sesi berakhir, silakan login ulang.' });
   }
 }

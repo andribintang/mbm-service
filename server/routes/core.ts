@@ -54,7 +54,7 @@ r.post('/auth/login', async (req, res) => {
   await exec('UPDATE users SET lastLogin = ? WHERE uid = ?', [now(), row.uid]);
   const user = publicUser(row);
   await logActivity(user, 'LOGIN', 'users', user.uid, `${user.displayName} login`);
-  res.json({ token: signToken(row.uid), user });
+  res.json({ token: await signToken(row.uid), user });
 });
 
 r.post('/auth/register', async (req, res) => {
@@ -108,7 +108,7 @@ r.post('/auth/impersonate/stop', authenticate, async (req: AuthedRequest, res) =
   const target = req.user!;
   await logActivity(sup, 'IMPERSONATE_STOP', 'users', target.uid,
     `${sup.displayName} kembali ke akun Super Admin (selesai masuk sebagai ${target.displayName})`);
-  res.json({ token: signToken(sup.uid), user: sup });
+  res.json({ token: await signToken(sup.uid), user: sup });
 });
 
 r.post('/auth/impersonate/:uid', authenticate, async (req: AuthedRequest, res) => {
@@ -124,7 +124,7 @@ r.post('/auth/impersonate/:uid', authenticate, async (req: AuthedRequest, res) =
   await logActivity(me, 'IMPERSONATE_START', 'users', target.uid,
     `${me.displayName} masuk sebagai ${target.displayName} (${target.role}${target.branchName ? ', ' + target.branchName : ''})`);
   res.json({
-    token: signImpersonationToken(target.uid, me.uid),
+    token: await signImpersonationToken(target.uid, me.uid),
     user: { ...target, impersonatedBy: { uid: me.uid, displayName: me.displayName } },
   });
 });
@@ -138,7 +138,9 @@ r.post('/auth/change-password', authenticate, async (req: AuthedRequest, res) =>
     return res.status(400).json({ error: 'Password lama salah.' });
   }
   await update('users', 'uid', req.user!.uid, { passwordHash: await bcrypt.hash(String(newPassword), 10), updatedAt: now() });
-  res.json({ ok: true });
+  await bumpVersion(); // perangkat lain langsung memeriksa sesinya
+  // Perangkat lain keluar; perangkat ini tetap masuk dengan token baru
+  res.json({ ok: true, token: await signToken(req.user!.uid) });
 });
 
 r.put('/auth/profile', authenticate, async (req: AuthedRequest, res) => {

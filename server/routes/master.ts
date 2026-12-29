@@ -375,6 +375,7 @@ r.post('/users/:uid/reset-password', HO, async (req: AuthedRequest, res) => {
   if (u.role === 'SUPER_ADMIN' && !isSuper(req.user)) return res.status(403).json({ error: 'Tidak dapat mengubah Super Admin.' });
   await update('users', 'uid', uid, { passwordHash: await bcrypt.hash(pw, 10), updatedAt: now() });
   await logActivity(req.user!, 'RESET_PASSWORD', 'users', uid, `Reset password ${u.displayName}`);
+  await bumpVersion(); // perangkat yang masih login langsung memeriksa sesinya lalu keluar
   res.json({ ok: true });
 });
 
