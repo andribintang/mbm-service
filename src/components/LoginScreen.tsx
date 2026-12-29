@@ -95,7 +95,7 @@ export default function LoginScreen({ onOpenPublic }: { onOpenPublic: () => void
             </form>
           )}
           <div className="mt-6 space-y-3 lg:hidden">
-            <InstallAppButton />
+            <InstallAppButton secondary />
             <button onClick={onOpenPublic} className="btn-ghost h-11 w-full"><MonitorPlay size={16} />Buka dashboard publik</button>
           </div>
         </div>

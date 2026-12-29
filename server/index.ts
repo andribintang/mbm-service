@@ -43,10 +43,12 @@ async function main() {
       setHeaders: (res, file) => {
         // Service worker & manifest harus selalu dicek ulang agar update aplikasi terpasang di HP mekanik
         const base = path.basename(file);
-        if (base === 'sw.js' || base === 'manifest.webmanifest') res.setHeader('Cache-Control', 'no-cache');
+        if (base === 'sw.js' || base === 'manifest.webmanifest' || base === 'android.json') res.setHeader('Cache-Control', 'no-cache');
         if (base === 'manifest.webmanifest') res.setHeader('Content-Type', 'application/manifest+json');
       },
     }));
+    // Berkas unduhan (APK) yang tidak ada: jangan dibalas dengan halaman aplikasi
+    app.use('/download', (_req, res) => res.status(404).json({ error: 'Berkas tidak ditemukan.' }));
     app.get(/.*/, (_req, res) => {
       res.setHeader('Cache-Control', 'no-cache');
       res.sendFile(path.join(clientDir, 'index.html'));

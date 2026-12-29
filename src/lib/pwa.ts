@@ -41,8 +41,33 @@ export function detectPlatform(): Platform {
   return 'desktop';
 }
 
+/** Kode versi aplikasi Android (folder mobile/) yang sedang membuka halaman ini; null bila dibuka di browser. */
+export const nativeAppVersion = (): number | null => {
+  const m = /MBMServiceApp\/(\d+)/.exec(navigator.userAgent || '');
+  return m ? Number(m[1]) : null;
+};
+
+export type AndroidRelease = { versionCode: number; versionName: string; url: string; sizeMB: number };
+let releaseReq: Promise<AndroidRelease | null> | null = null;
+
+/** APK terbaru yang tersedia di server (dibuat oleh mobile/build-apk.sh); null bila belum ada. */
+export function useAndroidRelease() {
+  const [rel, setRel] = useState<AndroidRelease | null>(null);
+  useEffect(() => {
+    if (detectPlatform() !== 'android') return;
+    let on = true;
+    releaseReq ??= fetch('/download/android.json').then((r) => (r.ok ? r.json() : null)).catch(() => null);
+    releaseReq.then((r) => {
+      if (!r) releaseReq = null; // gagal / belum ada: coba lagi saat halaman dibuka berikutnya
+      if (on) setRel(r);
+    });
+    return () => { on = false; };
+  }, []);
+  return rel;
+}
+
 /** Browser dalam aplikasi (WhatsApp, Facebook, Instagram, dll.) tidak bisa menginstal aplikasi. */
-export const isInAppBrowser = () => /FBAN|FBAV|Instagram|Line\/|WhatsApp|; wv\)|MicroMessenger|TikTok/i.test(navigator.userAgent || '');
+export const isInAppBrowser = () => nativeAppVersion() === null && /FBAN|FBAV|Instagram|Line\/|WhatsApp|; wv\)|MicroMessenger|TikTok/i.test(navigator.userAgent || '');
 
 export function usePWAInstall() {
   const [, force] = useState(0);
@@ -53,7 +78,7 @@ export function usePWAInstall() {
   }, []);
   return {
     canPrompt: !!deferred,
-    installed: installed || isStandalone(),
+    installed: installed || isStandalone() || nativeAppVersion() !== null,
     platform: detectPlatform(),
     inApp: isInAppBrowser(),
     async install(): Promise<'accepted' | 'dismissed' | 'unavailable'> {

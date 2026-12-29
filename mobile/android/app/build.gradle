@@ -1,0 +1,48 @@
+apply plugin: 'com.android.application'
+
+// Satu sumber versi: mobile/package.json (version & versionCode)
+def pkg = new groovy.json.JsonSlurper().parse(file('../../package.json'))
+
+// Kunci tanda tangan TIDAK disimpan di repo (repo ini publik). Lihat mobile/README.md.
+def signing = new Properties()
+def signingFile = file(System.getenv('MBM_KEYSTORE_PROPERTIES') ?: '../keystore.properties')
+if (signingFile.exists()) signingFile.withInputStream { signing.load(it) }
+
+android {
+    namespace = "id.web.portalservis.mbm"
+    compileSdk = rootProject.ext.compileSdkVersion
+    defaultConfig {
+        applicationId "id.web.portalservis.mbm"
+        minSdkVersion rootProject.ext.minSdkVersion
+        targetSdkVersion rootProject.ext.targetSdkVersion
+        versionCode pkg.versionCode
+        versionName pkg.version
+        resourceConfigurations += ['in', 'en']
+    }
+    signingConfigs {
+        release {
+            if (signing.storeFile) {
+                storeFile new File(signingFile.parentFile, signing.storeFile)
+                storePassword signing.storePassword
+                keyAlias signing.keyAlias
+                keyPassword signing.keyPassword
+            }
+        }
+    }
+    buildTypes {
+        release {
+            minifyEnabled false
+            if (signing.storeFile) signingConfig signingConfigs.release
+        }
+    }
+}
+
+dependencies {
+    implementation "androidx.appcompat:appcompat:$androidxAppCompatVersion"
+    implementation "androidx.coordinatorlayout:coordinatorlayout:$androidxCoordinatorLayoutVersion"
+    implementation "androidx.core:core-splashscreen:$coreSplashScreenVersion"
+    implementation project(':capacitor-android')
+    implementation project(':capacitor-cordova-android-plugins')
+}
+
+apply from: 'capacitor.build.gradle'
