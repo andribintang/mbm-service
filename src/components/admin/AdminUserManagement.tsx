@@ -17,7 +17,7 @@ const ROLE_STYLE: Record<string, string> = {
   MEKANIK: 'bg-emerald-50 text-emerald-700 ring-emerald-200',
 };
 function RoleBadge({ role }: { role: Role }) {
-  return <span className={cls('inline-flex whitespace-nowrap rounded-full px-2 py-0.5 text-[11px] font-bold ring-1 ring-inset', ROLE_STYLE[role] || 'bg-slate-100 text-slate-600 ring-slate-200')}>{ROLE_LABEL[role] || role}</span>;
+  return <span className={cls('inline-flex whitespace-nowrap rounded px-1.5 py-0.5 text-xs font-medium ring-1 ring-inset', ROLE_STYLE[role] || 'bg-slate-100 text-slate-600 ring-slate-200')}>{ROLE_LABEL[role] || role}</span>;
 }
 
 const inTab = (u: User, t: Tab) => (t === 'ACTIVE' ? u.accountStatus === 'ACTIVE' || u.accountStatus === 'APPROVED' : u.accountStatus === t);
@@ -244,7 +244,7 @@ function BulkUserDeleteModal({ users, onClose, onDone }: { users: User[]; onClos
       footer={<><button className="btn-secondary" onClick={onClose}>Batal</button>
         <button className="btn-danger" disabled={text.trim().toUpperCase() !== 'HAPUS'}
           onClick={async () => { if (await run(() => api('/users/bulk-delete', { body: { uids: users.map((u) => u.uid) } }), `${users.length} pengguna dihapus`)) onDone(); }}>Hapus {users.length} akun</button></>}>
-      <div className="flex gap-3 rounded-2xl bg-rose-50 p-3 text-sm text-rose-800 ring-1 ring-inset ring-rose-200">
+      <div className="flex gap-3 rounded-2xl bg-rose-50 p-3 text-sm text-rose-800">
         <AlertTriangle size={18} className="mt-0.5 shrink-0" />
         <div>Akun yang dihapus <b>tidak dapat dikembalikan</b> dan tidak bisa login lagi. Untuk menahan akses sementara, gunakan <b>Nonaktifkan</b>.</div>
       </div>

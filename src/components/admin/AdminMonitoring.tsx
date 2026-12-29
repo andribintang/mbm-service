@@ -1,9 +1,9 @@
 import { useMemo, useState } from 'react';
-import { Activity, CheckCircle2, Users, XCircle, Clock } from 'lucide-react';
+import { Activity, CheckCircle2, Users, XCircle } from 'lucide-react';
 import { useApp } from '../../lib/store';
 import { formatDateTime, isoToLocalYMD, pct, todayYMD } from '../../lib/utils';
 import type { Unit } from '../../types';
-import { PageHeader, ProgressBar, SPKStatusBadge, StatCard, StatusBadge } from '../ui';
+import { PageHeader, Plate, ProgressBar, spkTitle, SPKStatusBadge, StatCard, StatusBadge } from '../ui';
 import { KPIDataTableModal, useScopedUnits } from './AdminDashboard';
 
 /** Control Tower: pemantauan real-time aktivitas servis hari ini. */
@@ -47,7 +47,7 @@ export default function AdminMonitoring() {
 
   return (
     <div>
-      <PageHeader title="Control Tower Monitoring" subtitle={`Pemantauan real-time · ${formatDateTime(new Date().toISOString())} · data otomatis diperbarui`} />
+      <PageHeader title="Control Tower" subtitle={`Pemantauan real-time · ${formatDateTime(new Date().toISOString())} · data otomatis diperbarui`} />
       <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
         <StatCard label="Servis Hari Ini" value={servisToday.length} icon={<CheckCircle2 size={20} />} color="emerald" onClick={() => setKpi({ title: 'Servis Hari Ini', units: servisToday })} />
         <StatCard label="Gagal Hari Ini" value={gagalToday.length} icon={<XCircle size={20} />} color="rose" onClick={() => setKpi({ title: 'Gagal Servis Hari Ini', units: gagalToday })} />
@@ -55,18 +55,17 @@ export default function AdminMonitoring() {
         <StatCard label="Mekanik Aktif" value={activeMech} icon={<Users size={20} />} color="violet" />
       </div>
 
-      <div className="mt-4 grid gap-4 xl:grid-cols-3">
+      <div className="mt-4 grid grid-cols-1 gap-4 xl:grid-cols-3">
         <div className="card p-4 xl:col-span-2">
-          <h3 className="mb-3 flex items-center gap-2 font-bold"><Clock size={16} />Antrian Aktivitas Terbaru</h3>
+          <h3 className="mb-1 font-semibold">Aktivitas terbaru</h3>
           <div className="max-h-[480px] divide-y divide-slate-100 overflow-y-auto">
             {data.serviceLogs.slice(0, 60).map((l) => (
-              <div key={l.id} className="flex items-start gap-3 py-2 text-sm">
-                <div className={`mt-1 h-2.5 w-2.5 shrink-0 rounded-full ${l.action === 'SERVICE_COMPLETED' ? 'bg-emerald-500' : l.action === 'SERVICE_FAILED' ? 'bg-rose-500' : l.action === 'MOVE_UNIT' || l.action === 'CHANGE_BRANCH' ? 'bg-sky-500' : 'bg-slate-400'}`} />
+              <div key={l.id} className="flex items-start gap-3 py-3 text-sm">
                 <div className="min-w-0 flex-1">
-                  <div><b>{l.stnkNoPolisi}</b> <span className="text-slate-500">{l.namaType}</span> {l.statusAfter && l.action !== 'MOVE_UNIT' && l.action !== 'CHANGE_BRANCH' && <StatusBadge status={l.statusAfter} />}
-                    {l.action === 'MOVE_UNIT' && <span className="rounded bg-sky-100 px-1.5 text-[11px] font-bold text-sky-700">PINDAH UNIT</span>}
-                    {l.action === 'CHANGE_BRANCH' && <span className="rounded bg-sky-100 px-1.5 text-[11px] font-bold text-sky-700">UBAH CABANG</span>}</div>
-                  <div className="text-xs text-slate-500">{l.updatedByName} · {l.branchName || '-'} · {l.unitMekaar || '-'} · SPK {l.nomorSPK}</div>
+                  <div className="flex flex-wrap items-center gap-2"><Plate no={l.stnkNoPolisi} /><span className="text-slate-600">{l.namaType}</span>{l.statusAfter && l.action !== 'MOVE_UNIT' && l.action !== 'CHANGE_BRANCH' && <StatusBadge status={l.statusAfter} />}
+                    {l.action === 'MOVE_UNIT' && <span className="rounded bg-sky-50 px-1.5 py-0.5 text-xs font-medium text-sky-700">Pindah unit</span>}
+                    {l.action === 'CHANGE_BRANCH' && <span className="rounded bg-sky-50 px-1.5 py-0.5 text-xs font-medium text-sky-700">Ubah cabang</span>}</div>
+                  <div className="mt-1 text-[13px] text-slate-500">{l.updatedByName} · {l.branchName || '-'} · {l.unitMekaar || '-'} · {spkTitle(l.nomorSPK)}</div>
                   {l.keterangan && <div className="text-xs text-slate-600">{l.keterangan}</div>}
                 </div>
                 <div className="shrink-0 text-xs text-slate-400">{formatDateTime(l.timestamp)}</div>
@@ -77,7 +76,7 @@ export default function AdminMonitoring() {
         </div>
         <div className="space-y-4">
           <div className="card p-4">
-            <h3 className="mb-2 font-bold">Leaderboard Mekanik Hari Ini</h3>
+            <h3 className="mb-2 font-semibold">Mekanik hari ini <span className="font-normal text-slate-500">(selesai / gagal)</span></h3>
             {leaderboard.map((m, i) => (
               <div key={i} className="flex items-center gap-2 border-t border-slate-100 py-1.5 text-sm">
                 <span className="w-5 font-bold text-slate-400">{i + 1}</span>
@@ -88,7 +87,7 @@ export default function AdminMonitoring() {
             {!leaderboard.length && <p className="text-sm text-slate-400">Belum ada eksekusi hari ini.</p>}
           </div>
           <div className="card p-4">
-            <h3 className="mb-2 font-bold">Progres Cabang</h3>
+            <h3 className="mb-2 font-semibold">Progres cabang</h3>
             <div className="max-h-72 space-y-2 overflow-y-auto">
               {branchProgress.map((b) => (
                 <div key={b.name}>
@@ -102,7 +101,7 @@ export default function AdminMonitoring() {
       </div>
 
       <div className="card mt-4 p-4">
-        <h3 className="mb-2 font-bold">Progres SPK Aktif</h3>
+        <h3 className="mb-2 font-semibold">Progres SPK aktif</h3>
         <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-3">
           {activeSpks.map((s) => (
             <button key={s.id} className="rounded-lg border border-slate-200 p-3 text-left hover:bg-slate-50" onClick={() => setKpi({ title: `SPK ${s.nomorSPK}`, units: units.filter((u) => u.spkId === s.id) })}>

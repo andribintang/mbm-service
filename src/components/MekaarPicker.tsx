@@ -185,8 +185,8 @@ export function MekaarPicker({ value, onChange, emptyLabel, placeholder = 'Ketik
         <div ref={listRef} role="listbox" onMouseDown={(e) => { e.stopPropagation(); e.preventDefault(); }}
           className="animate-in fixed z-[70] overflow-y-auto rounded-xl border border-slate-200 bg-white p-1 shadow-2xl ring-1 ring-slate-900/5"
           style={{ left: rect.left, width: rect.width, maxHeight: rect.maxH, ...(rect.up ? { bottom: window.innerHeight - rect.top } : { top: rect.top }) }}>
-          {!q.trim() && <div className="px-2.5 pb-1 pt-1.5 text-[10px] font-bold uppercase tracking-wider text-slate-400">{pool.length.toLocaleString('id-ID')} kantor · ketik untuk mencari</div>}
-          {q.trim() && <div className="px-2.5 pb-1 pt-1.5 text-[10px] font-bold uppercase tracking-wider text-slate-400">{hits.length >= 60 ? '60+' : hits.length} hasil</div>}
+          {!q.trim() && <div className="px-2.5 pb-1 pt-1.5 text-[10px] font-medium text-slate-500">{pool.length.toLocaleString('id-ID')} kantor · ketik untuk mencari</div>}
+          {q.trim() && <div className="px-2.5 pb-1 pt-1.5 text-[10px] font-medium text-slate-500">{hits.length >= 60 ? '60+' : hits.length} hasil</div>}
           {items.map((m, i) => (
             <Option key={m?.id || '__empty'} i={i} active={i === active} selected={(m?.id || '') === value} onHover={() => setActive(i)} onPick={() => pick(m)}>
               {m ? (

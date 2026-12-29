@@ -11,7 +11,7 @@ const InstallPage = lazy(() => import('./components/InstallApp'));
 
 const Splash = () => (
   <div className="flex h-full flex-col items-center justify-center gap-3 text-slate-400">
-    <div className="flex h-12 w-12 animate-pulse items-center justify-center rounded-2xl bg-gradient-to-br from-brand-500 to-brand-800 text-xs font-black text-white">MBM</div>
+    <div className="flex h-12 w-12 animate-pulse items-center justify-center rounded-2xl bg-brand-600 text-xs font-black text-white">MBM</div>
     <span className="text-sm">Memuat…</span>
   </div>
 );

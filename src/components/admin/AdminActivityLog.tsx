@@ -3,7 +3,7 @@ import { useApp } from '../../lib/store';
 import { api } from '../../lib/api';
 import { exportRows, formatDateTime, todayYMD } from '../../lib/utils';
 import type { ActivityLog, MovementLog } from '../../types';
-import { CopyButton, DataTable, PageHeader, Tabs } from '../ui';
+import { Plate, CopyButton, DataTable, PageHeader, Tabs } from '../ui';
 
 export default function AdminActivityLog() {
   const { data, toast } = useApp();
@@ -36,7 +36,7 @@ export default function AdminActivityLog() {
           onExport={(rs, f) => exportRows(rs.map((r) => ({ Waktu: formatDateTime(r.changedAt), NOPOL: r.stnkNoPolisi, SPK: r.nomorSPK, Dari: r.oldUnitMekaar, Ke: r.newUnitMekaar, Alasan: r.reason, Catatan: r.notes, Oleh: r.changedByName })), `perpindahan-unit-${todayYMD()}`, f)}
           columns={[
             { key: 'changedAt', header: 'Waktu', render: (r) => <span className="text-xs">{formatDateTime(r.changedAt)}</span> },
-            { key: 'stnkNoPolisi', header: 'No. Polisi', render: (r) => <span className="inline-flex items-center gap-1 font-bold">{r.stnkNoPolisi}<CopyButton text={r.stnkNoPolisi} /></span> },
+            { key: 'stnkNoPolisi', header: 'No. Polisi', render: (r) => <span className="inline-flex items-center gap-1"><Plate no={r.stnkNoPolisi} /><CopyButton text={r.stnkNoPolisi} /></span> },
             { key: 'nomorSPK', header: 'SPK' },
             { key: 'oldUnitMekaar', header: 'Dari' },
             { key: 'newUnitMekaar', header: 'Ke' },
