@@ -30,6 +30,13 @@ async function main() {
   if (isProd) {
     const candidates = [path.resolve(process.cwd(), 'dist/client'), path.resolve(__dirname, 'client')];
     const clientDir = candidates.find((p) => fs.existsSync(path.join(p, 'index.html')))!;
+    // Nama file build memuat hash isi: aman disimpan selamanya. File yang sudah tidak ada harus 404,
+    // bukan index.html, agar browser/service worker tidak menyimpan HTML sebagai JavaScript.
+    app.use('/assets', express.static(path.join(clientDir, 'assets'), { maxAge: '1y', immutable: true, index: false }));
+    app.use('/assets', (_req, res) => {
+      res.setHeader('Cache-Control', 'no-store');
+      res.status(404).type('txt').send('Not found');
+    });
     app.use(express.static(clientDir, {
       maxAge: '7d',
       index: false,

@@ -5,6 +5,7 @@ import { authenticate, signToken, signImpersonationToken, isHO, requireRoles, ty
 import { logActivity, notify } from '../services';
 import type { User } from '../../src/types';
 import { loadExtras } from './extras';
+import { cachedJson, sendSnapshot, type RawSnapshot } from '../snapshot';
 
 const r = Router();
 
@@ -162,18 +163,21 @@ r.get('/branches/public', async (_req, res) => {
 });
 
 /** Data Public TV Dashboard (read-only, tanpa data pribadi PIC). */
-r.get('/public/dashboard', async (_req, res) => {
-  const spks = await withPool(mapRows(await query('SELECT * FROM spks WHERE isDeleted = 0 ORDER BY createdAt DESC')));
-  const units = await query(
-    `SELECT u.id, u.spkId, u.nomorSPK, u.stnkNoPolisi, u.namaType, u.branchId, u.branchName, u.cabangPNM, u.unitMekaar,
-            u.area, u.region, u.status, u.tglSvc, u.tanggalKunjungan, u.alasanKendala, u.serviceCompletedAt
-       FROM units u JOIN spks s ON s.id = u.spkId
-      WHERE u.isDeleted = 0 AND s.isDeleted = 0`,
-  );
-  const branches = await query('SELECT id, branchCode, branchName, area, region FROM master_branches');
-  const settings = mapRow(await one('SELECT * FROM company_settings WHERE id = ?', ['general']));
-  res.json({ spks, units, branches, settings, version: await getVersion(), serverTime: new Date().toISOString() });
-});
+r.get('/public/dashboard', cachedJson(async () => {
+  const [spkRows, units, branches, settings] = await Promise.all([
+    query('SELECT * FROM spks WHERE isDeleted = 0 ORDER BY createdAt DESC, id DESC'),
+    query(
+      `SELECT u.id, u.spkId, u.nomorSPK, u.stnkNoPolisi, u.namaType, u.branchId, u.branchName, u.cabangPNM, u.unitMekaar,
+              u.area, u.region, u.status, u.tglSvc, u.tanggalKunjungan, u.alasanKendala, u.serviceCompletedAt
+         FROM units u JOIN spks s ON s.id = u.spkId
+        WHERE u.isDeleted = 0 AND s.isDeleted = 0`,
+    ),
+    query('SELECT id, branchCode, branchName, area, region FROM master_branches'),
+    one('SELECT * FROM company_settings WHERE id = ?', ['general']),
+  ]);
+  const spks = (await withPool(mapRows(spkRows))).map(({ picBengkel: _pic, ...x }) => x);
+  return { spks, units, branches, settings: mapRow(settings) };
+}));
 
 /** Tambahkan poolBranches (bengkel yang ditugaskan, tabel spk_branches) ke tiap SPK. */
 async function withPool(spks: any[]) {
@@ -187,75 +191,84 @@ async function withPool(spks: any[]) {
 // ---------- DATA UTAMA (ter-scope per role/cabang) ----------
 r.get('/data', authenticate, async (req: AuthedRequest, res) => {
   const u = req.user!;
+  const role = u.role === 'ADMIN' ? 'ADMIN_HO' : u.role;
+  // Isi hanya bergantung pada role & cabang: pengguna dengan cakupan sama berbagi satu snapshot
+  await sendSnapshot(req, res, isHO(u) ? role : `${role}:${u.branchId || ''}`, () => loadData(u, role));
+});
+
+async function loadData(u: User, role: string): Promise<RawSnapshot> {
   const ho = isHO(u);
   const bid = u.branchId || '__none__';
+  const roleLike = `%"${role}"%`;
+  // Log milik unit/SPK yang sudah dihapus tidak ikut ditampilkan (riwayat tetap tersimpan)
+  const logSql = (where: string) => `SELECT l.* FROM service_logs l JOIN units u ON u.id = l.unitId AND u.isDeleted = 0
+        JOIN spks s ON s.id = u.spkId AND s.isDeleted = 0 ${where} ORDER BY l.timestamp DESC, l.id DESC LIMIT 3000`;
 
-  const spks = ho
-    ? await query('SELECT * FROM spks WHERE isDeleted = 0 ORDER BY createdAt DESC')
-    : await query(
-        `SELECT * FROM spks WHERE isDeleted = 0 AND (branchId = ? OR id IN (SELECT DISTINCT spkId FROM units WHERE branchId = ? AND isDeleted = 0)
-           OR id IN (SELECT spkId FROM spk_branches WHERE branchId = ?))
-         ORDER BY createdAt DESC`,
-        [bid, bid, bid],
-      );
-  const units = ho
-    ? await query('SELECT u.* FROM units u JOIN spks s ON s.id = u.spkId WHERE u.isDeleted = 0 AND s.isDeleted = 0')
-    // Unit milik cabang + unit belum diambil di SPK yang ditugaskan ke cabang ini
-    : await query(`SELECT u.* FROM units u JOIN spks s ON s.id = u.spkId WHERE u.isDeleted = 0 AND s.isDeleted = 0
-        AND (u.branchId = ? OR (u.branchId IS NULL AND u.spkId IN (SELECT spkId FROM spk_branches WHERE branchId = ?)))`, [bid, bid]);
-  const branches = await query('SELECT * FROM master_branches ORDER BY branchName');
-  const cabangPnm = await query('SELECT * FROM master_cabang_pnm ORDER BY cabangPNM');
-  const unitMekaar = await query('SELECT * FROM master_unit_mekaar ORDER BY unitMekaarName');
-  const users = ho
-    ? (await query('SELECT * FROM users ORDER BY createdAt DESC')).map(publicUser)
-    : (await query('SELECT * FROM users WHERE branchId = ? ORDER BY displayName', [bid])).map(publicUser);
-  const roleLike = `%"${u.role === 'ADMIN' ? 'ADMIN_HO' : u.role}"%`;
-  const notifications = ho
-    ? await query('SELECT * FROM notifications WHERE targetRoles LIKE ? ORDER BY createdAt DESC LIMIT 100', [roleLike])
-    : await query(
-        `SELECT * FROM notifications WHERE (targetBranchId IS NULL OR targetBranchId = ?) AND targetRoles LIKE ?
-         ORDER BY createdAt DESC LIMIT 100`,
-        [bid, roleLike],
-      );
-  const serviceLogs = ho
-    // Log milik unit/SPK yang sudah dihapus tidak ikut ditampilkan (riwayat tetap tersimpan)
-    ? await query(`SELECT l.* FROM service_logs l JOIN units u ON u.id = l.unitId AND u.isDeleted = 0
-        JOIN spks s ON s.id = u.spkId AND s.isDeleted = 0 ORDER BY l.timestamp DESC LIMIT 3000`)
-    : await query(`SELECT l.* FROM service_logs l JOIN units u ON u.id = l.unitId AND u.isDeleted = 0
-        JOIN spks s ON s.id = u.spkId AND s.isDeleted = 0 WHERE l.branchId = ? ORDER BY l.timestamp DESC LIMIT 3000`, [bid]);
-  const settings = await one('SELECT * FROM company_settings WHERE id = ?', ['general']);
-  const importMappings = ho ? await query('SELECT * FROM import_mappings ORDER BY name') : [];
-  const extras = await loadExtras(u);
+  const [spks, units, branches, cabangPnm, unitMekaar, users, notifications, serviceLogs, settings, importMappings, extras] = await Promise.all([
+    ho
+      ? query('SELECT * FROM spks WHERE isDeleted = 0 ORDER BY createdAt DESC, id DESC')
+      : query(
+          `SELECT * FROM spks WHERE isDeleted = 0 AND (branchId = ? OR id IN (SELECT DISTINCT spkId FROM units WHERE branchId = ? AND isDeleted = 0)
+             OR id IN (SELECT spkId FROM spk_branches WHERE branchId = ?))
+           ORDER BY createdAt DESC, id DESC`,
+          [bid, bid, bid],
+        ),
+    ho
+      ? query('SELECT u.* FROM units u JOIN spks s ON s.id = u.spkId WHERE u.isDeleted = 0 AND s.isDeleted = 0')
+      // Unit milik cabang + unit belum diambil di SPK yang ditugaskan ke cabang ini
+      : query(`SELECT u.* FROM units u JOIN spks s ON s.id = u.spkId WHERE u.isDeleted = 0 AND s.isDeleted = 0
+          AND (u.branchId = ? OR (u.branchId IS NULL AND u.spkId IN (SELECT spkId FROM spk_branches WHERE branchId = ?)))`, [bid, bid]),
+    query('SELECT * FROM master_branches ORDER BY branchName, id'),
+    query('SELECT * FROM master_cabang_pnm ORDER BY cabangPNM, id'),
+    query('SELECT * FROM master_unit_mekaar ORDER BY unitMekaarName, id'),
+    ho
+      ? query('SELECT * FROM users ORDER BY createdAt DESC, uid DESC')
+      : query('SELECT * FROM users WHERE branchId = ? ORDER BY displayName, uid', [bid]),
+    ho
+      ? query('SELECT * FROM notifications WHERE targetRoles LIKE ? ORDER BY createdAt DESC, id DESC LIMIT 100', [roleLike])
+      : query(
+          `SELECT * FROM notifications WHERE (targetBranchId IS NULL OR targetBranchId = ?) AND targetRoles LIKE ?
+           ORDER BY createdAt DESC, id DESC LIMIT 100`,
+          [bid, roleLike],
+        ),
+    ho ? query(logSql('')) : query(logSql('WHERE l.branchId = ?'), [bid]),
+    one('SELECT * FROM company_settings WHERE id = ?', ['general']),
+    ho ? query('SELECT * FROM import_mappings ORDER BY name, id') : [],
+    loadExtras(u),
+  ]);
 
-  res.json({
-    spks: await withPool(mapRows(spks)),
-    units: mapRows(units),
-    branches: mapRows(branches),
-    cabangPnm: mapRows(cabangPnm),
-    unitMekaar: mapRows(unitMekaar),
-    users,
-    notifications: mapRows(notifications),
-    serviceLogs: mapRows(serviceLogs),
-    settings: mapRow(settings),
-    importMappings: mapRows(importMappings),
-    ...extras,
-    version: await getVersion(),
-  });
-});
+  return {
+    sections: {
+      spks: await withPool(mapRows(spks)),
+      units: mapRows(units),
+      branches: mapRows(branches),
+      cabangPnm: mapRows(cabangPnm),
+      unitMekaar: mapRows(unitMekaar),
+      users: users.map(publicUser),
+      notifications: mapRows(notifications),
+      serviceLogs: mapRows(serviceLogs),
+      importMappings: mapRows(importMappings),
+      ...extras,
+    },
+    values: { settings: mapRow(settings) },
+  };
+}
 
 // ---------- NOTIFIKASI ----------
 r.post('/notifications/read', authenticate, async (req: AuthedRequest, res) => {
   const ids: string[] = Array.isArray(req.body?.ids) ? req.body.ids : [];
   const uid = req.user!.uid;
-  for (const id of ids) {
-    const n = await one<any>('SELECT readBy FROM notifications WHERE id = ?', [id]);
-    if (!n) continue;
+  const rows = ids.length ? await query<any>('SELECT id, readBy FROM notifications WHERE id IN (?)', [ids.map(String).slice(0, 1000)]) : [];
+  let changed = 0;
+  for (const n of rows) {
     const readBy: string[] = (() => { try { return JSON.parse(n.readBy || '[]'); } catch { return []; } })();
-    if (!readBy.includes(uid)) {
-      readBy.push(uid);
-      await update('notifications', 'id', id, { readBy });
-    }
+    if (readBy.includes(uid)) continue;
+    readBy.push(uid);
+    await update('notifications', 'id', n.id, { readBy });
+    changed++;
   }
+  // Tidak ada yang berubah: jangan paksa semua pengguna memuat ulang data
+  if (!changed) return res.json({ ok: true });
   await bumpVersion();
   res.json({ ok: true });
 });
@@ -281,11 +294,13 @@ r.put('/settings', authenticate, requireRoles('SUPER_ADMIN', 'ADMIN_HO'), async 
 });
 
 // ---------- LOG ----------
+/** Tanpa before/after: isinya besar dan tidak ditampilkan di Audit Trail (tetap tersimpan di database). */
+const LOG_COLS = 'id, userUid, userName, role, branchId, action, entity, entityId, details, timestamp';
 r.get('/logs/activity', authenticate, requireRoles('SUPER_ADMIN', 'ADMIN_HO', 'ADMIN_CABANG'), async (req: AuthedRequest, res) => {
   const u = req.user!;
   const rows = isHO(u)
-    ? await query('SELECT * FROM activity_logs ORDER BY timestamp DESC LIMIT 2000')
-    : await query('SELECT * FROM activity_logs WHERE branchId = ? ORDER BY timestamp DESC LIMIT 2000', [u.branchId]);
+    ? await query(`SELECT ${LOG_COLS} FROM activity_logs ORDER BY timestamp DESC LIMIT 2000`)
+    : await query(`SELECT ${LOG_COLS} FROM activity_logs WHERE branchId = ? ORDER BY timestamp DESC LIMIT 2000`, [u.branchId]);
   res.json(mapRows(rows));
 });
 
