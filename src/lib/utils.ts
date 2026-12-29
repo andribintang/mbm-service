@@ -7,7 +7,13 @@ export function todayYMD(d = new Date()) {
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
 }
 
-/** Parse berbagai format tanggal (YYYY-MM-DD, DD/MM/YYYY, serial Excel, Date) ke YYYY-MM-DD. */
+/** Tiga huruf awal nama bulan, Indonesia dan Inggris. */
+const MONTHS: Record<string, number> = {
+  jan: 1, feb: 2, mar: 3, apr: 4, mei: 5, may: 5, jun: 6, jul: 7, agu: 8, ags: 8, agt: 8, aug: 8,
+  sep: 9, okt: 10, oct: 10, nov: 11, nop: 11, des: 12, dec: 12,
+};
+
+/** Parse berbagai format tanggal (YYYY-MM-DD, DD/MM/YYYY, 24 Mar 2026, serial Excel, Date) ke YYYY-MM-DD. */
 export function parseDateToYYYYMMDD(v: unknown): string {
   if (v == null || v === '') return '';
   if (v instanceof Date && !isNaN(v.getTime())) return todayYMD(v);
@@ -22,6 +28,10 @@ export function parseDateToYYYYMMDD(v: unknown): string {
   if (m) return `${m[1]}-${m[2].padStart(2, '0')}-${m[3].padStart(2, '0')}`;
   m = s.match(/^(\d{1,2})[/.-](\d{1,2})[/.-](\d{2,4})/);
   if (m) return `${m[3].length === 2 ? '20' + m[3] : m[3]}-${m[2].padStart(2, '0')}-${m[1].padStart(2, '0')}`;
+  // "24 Mar 1985", "24-Mei-26", "24 Agustus 2026": CSV tidak menyimpan tanggal sebagai angka
+  m = s.match(/^(\d{1,2})[\s/.-]+([a-z]{3})[a-z]*[\s/.-]+(\d{4}|\d{2})(?!\d)/i);
+  const mo = m && MONTHS[m[2].toLowerCase()];
+  if (m && mo) return `${m[3].length === 2 ? '20' + m[3] : m[3]}-${String(mo).padStart(2, '0')}-${m[1].padStart(2, '0')}`;
   return '';
 }
 
