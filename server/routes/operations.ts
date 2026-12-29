@@ -1,7 +1,7 @@
 import { Router } from 'express';
 import { query, one, insert, update, exec, mapRow, uuid, now, bumpVersion, pick, withTx, type Conn } from '../db';
 import { authenticate, requireRoles, isHO, canAccessBranch, type AuthedRequest } from '../auth';
-import { ensureCabangPNM, ensureUnitMekaar, nameKey } from '../masterMatch';
+import { ensureCabangPNM, ensureUnitMekaar, MasterCache, nameKey } from '../masterMatch';
 import { logActivity, notify, recalcSPK, normalizeDate, formatPlate, addMonthsYMD } from '../services';
 import type { User, UnitStatus } from '../../src/types';
 import extras, { pickSpk } from './extras';
@@ -128,14 +128,49 @@ async function setSpkBranches(spkId: string, ids: unknown, replace: boolean, con
   for (const b of valid) await exec('INSERT IGNORE INTO spk_branches (spkId, branchId, createdAt) VALUES (?, ?, ?)', [spkId, b, t], conn);
 }
 
-/** Bengkel yang terakhir menservis kendaraan ini (cocok nopol atau no. mesin) di SPK lain. */
-async function previousBranch(plate: string, noMesin: string, spkId: string, conn?: Conn) {
-  const row = await one<any>(
-    `SELECT branchId FROM units WHERE branchId IS NOT NULL AND status = 'SUDAH SERVIS' AND spkId <> ?
-       AND (REPLACE(stnkNoPolisi, ' ', '') = ? OR (? <> '' AND noMesin = ?))
-     ORDER BY COALESCE(serviceCompletedAt, updatedAt) DESC LIMIT 1`,
-    [spkId, plate.replace(/\s/g, ''), noMesin, noMesin], conn);
-  return row?.branchId as string | undefined;
+/**
+ * Pencari bengkel yang terakhir menservis kendaraan (cocok nopol atau no. mesin) di SPK lain.
+ * Seluruh riwayat dibaca sekali, lalu dicari di memori untuk tiap baris impor.
+ */
+async function previousBranchFinder(spkId: string, conn?: Conn) {
+  const rows = await query<any>(
+    `SELECT branchId, stnkNoPolisi, noMesin FROM units WHERE branchId IS NOT NULL AND status = 'SUDAH SERVIS' AND spkId <> ?
+     ORDER BY COALESCE(serviceCompletedAt, updatedAt) DESC`, [spkId], conn);
+  const byPlate = new Map<string, number>(); const byMesin = new Map<string, number>();
+  rows.forEach((x, i) => {
+    const p = plateSqlKey(x.stnkNoPolisi); const m = String(x.noMesin || '').toUpperCase().trim();
+    if (!byPlate.has(p)) byPlate.set(p, i);
+    if (m && !byMesin.has(m)) byMesin.set(m, i);
+  });
+  return (plate: string, noMesin: string): string | undefined => {
+    const i = Math.min(byPlate.get(plateSqlKey(plate)) ?? Infinity, (noMesin ? byMesin.get(noMesin) : undefined) ?? Infinity);
+    return rows[i]?.branchId;
+  };
+}
+
+/** Padanan REPLACE(stnkNoPolisi, ' ', '') di SQL. */
+const plateSqlKey = (s: unknown) => String(s ?? '').replace(/ /g, '').toUpperCase();
+
+/** Indeks nopol -> id unit aktif, dibaca sekali per proses massal (bukan memindai tabel units per baris). */
+async function plateIndex(conn?: Conn) {
+  const m = new Map<string, string[]>();
+  for (const x of await query<any>('SELECT id, stnkNoPolisi FROM units WHERE isDeleted = 0', [], conn)) {
+    const k = plateSqlKey(x.stnkNoPolisi);
+    const l = m.get(k);
+    if (l) l.push(x.id); else m.set(k, [x.id]);
+  }
+  return m;
+}
+
+/** Unit aktif dengan nopol ini, opsional dipersempit No. SPK / No. Mesin. */
+async function unitsByPlate(idx: Map<string, string[]>, plate: string, opt: { nomorSPK?: unknown; noMesin?: unknown }, conn?: Conn) {
+  const ids = idx.get(plateSqlKey(plate));
+  if (!ids) return [];
+  let sql = 'SELECT * FROM units WHERE isDeleted = 0 AND id IN (?)';
+  const params: any[] = [ids];
+  if (opt.nomorSPK) { sql += ' AND nomorSPK = ?'; params.push(String(opt.nomorSPK).trim()); }
+  if (opt.noMesin) { sql += ' AND noMesin = ?'; params.push(String(opt.noMesin).toUpperCase().trim()); }
+  return query<any>(sql, params, conn);
 }
 
 function httpErr(res: any, e: any) {
@@ -475,16 +510,13 @@ r.post('/units/bulk-status', ADMINS, async (req: AuthedRequest, res) => {
   const fail = (label: string, reason: string) => { result.failed.push({ label, reason }); result.errors.push(`${label}: ${reason}`); };
   const spkIds = new Set<string>();
   await withTx(async (c) => {
+    const byPlate = items.some((it) => !it.id && it.stnkNoPolisi) ? await plateIndex(c) : new Map<string, string[]>();
     for (const it of items) {
       let unit: any = null;
       if (it.id) unit = await getUnit(it.id, c);
       else if (it.stnkNoPolisi) {
         const plate = formatPlate(it.stnkNoPolisi);
-        const params: any[] = [plate];
-        let sql = "SELECT * FROM units WHERE isDeleted = 0 AND REPLACE(stnkNoPolisi, ' ', '') = REPLACE(?, ' ', '')";
-        if (it.nomorSPK) { sql += ' AND nomorSPK = ?'; params.push(String(it.nomorSPK).trim()); }
-        if (it.noMesin) { sql += ' AND noMesin = ?'; params.push(String(it.noMesin).toUpperCase().trim()); }
-        let rows = await query<any>(sql, params, c);
+        let rows = await unitsByPlate(byPlate, plate, it, c);
         if (rows.length > 1) {
           // Utamakan unit di SPK yang masih aktif
           const act = await query<any>(
@@ -549,6 +581,10 @@ r.post('/units/bulk-new', ADMINS, async (req: AuthedRequest, res) => {
   const result = { created: 0, failed: [] as { row?: number; label: string; reason: string }[] };
   const t = now();
   const spkIds = new Set<string>();
+  const activePlates = new Map((await query<any>(
+    'SELECT u.stnkNoPolisi, u.nomorSPK FROM units u JOIN spks s ON s.id = u.spkId WHERE u.isDeleted = 0 AND s.isDeleted = 0',
+  )).map((x) => [plateSqlKey(x.stnkNoPolisi), x.nomorSPK as string]));
+  let masters = new MasterCache();
   const created: { plate: string; branchId: string | null; branchName: string | null; nomorSPK: string }[] = [];
   for (const it of items) {
     const plate = formatPlate(it.stnkNoPolisi);
@@ -557,11 +593,13 @@ r.post('/units/bulk-new', ADMINS, async (req: AuthedRequest, res) => {
     if (!plate || plate.replace(/\s/g, '').length < 3) { fail('No. Polisi kosong / tidak valid'); continue; }
     try {
       await withTx(async (c) => {
-        const dup = await one<any>(
+        // Cek ulang ke database (memakai indeks) untuk nopol yang baru didaftarkan pengguna lain saat proses berjalan
+        const known = activePlates.get(plateSqlKey(plate));
+        const dup = known ? { nomorSPK: known } : await one<any>(
           `SELECT u.nomorSPK FROM units u JOIN spks s ON s.id = u.spkId
-            WHERE u.isDeleted = 0 AND s.isDeleted = 0 AND REPLACE(u.stnkNoPolisi, ' ', '') = ? LIMIT 1`, [plate.replace(/\s/g, '')], c);
+            WHERE u.isDeleted = 0 AND s.isDeleted = 0 AND u.stnkNoPolisi = ? LIMIT 1`, [plate], c);
         if (dup) throw Object.assign(new Error(`Sudah terdaftar di SPK ${dup.nomorSPK}`), { status: 409 });
-        const um = it.unitMekaar ? await ensureUnitMekaar(it.unitMekaar, {}, c) : null;
+        const um = it.unitMekaar ? await ensureUnitMekaar(it.unitMekaar, {}, c, masters) : null;
         // Cabang: Admin Cabang = cabangnya sendiri; Admin HO = kolom BENGKEL di file (bila ada)
         let branchId: string | null = isHO(u) ? (it.branchId || null) : u.branchId || null;
         let spk: any = null;
@@ -603,7 +641,9 @@ r.post('/units/bulk-new', ADMINS, async (req: AuthedRequest, res) => {
         created.push({ plate, branchId: bf.branchId, branchName: bf.branchName, nomorSPK: spk.nomorSPK });
       });
       result.created++;
+      activePlates.set(plateSqlKey(plate), created[created.length - 1].nomorSPK);
     } catch (e: any) {
+      masters = new MasterCache(); // transaksi dibatalkan: master yang baru dibuat ikut batal
       if (e?.code === 'ER_DUP_ENTRY') fail('Sudah ada di SPK tujuan');
       else if (e?.status) fail(e.message);
       else throw e;
@@ -635,15 +675,14 @@ r.post('/units/bulk-update-data', HO, async (req: AuthedRequest, res) => {
   const items: any[] = Array.isArray(req.body?.items) ? req.body.items : [];
   const result = { updated: 0, unchanged: 0, notFound: [] as string[], failed: [] as { row?: number; label: string; reason: string }[] };
   await withTx(async (c) => {
+    const byPlate = items.some((it) => !it.id && it.stnkNoPolisi) ? await plateIndex(c) : new Map<string, string[]>();
+    const masters = new MasterCache();
+    const spkIds = new Set<string>();
     for (const it of items) {
       let unit: any = null;
       if (it.id) unit = await getUnit(it.id, c);
       else if (it.stnkNoPolisi) {
-        const rows = await query<any>(
-          "SELECT * FROM units WHERE isDeleted = 0 AND REPLACE(stnkNoPolisi, ' ', '') = REPLACE(?, ' ', '')" + (it.nomorSPK ? ' AND nomorSPK = ?' : ''),
-          it.nomorSPK ? [formatPlate(it.stnkNoPolisi), String(it.nomorSPK).trim()] : [formatPlate(it.stnkNoPolisi)],
-          c,
-        );
+        const rows = await unitsByPlate(byPlate, formatPlate(it.stnkNoPolisi), { nomorSPK: it.nomorSPK }, c);
         unit = rows.length === 1 ? rows[0] : null;
         if (rows.length > 1) {
           result.notFound.push(String(it.stnkNoPolisi));
@@ -660,9 +699,9 @@ r.post('/units/bulk-update-data', HO, async (req: AuthedRequest, res) => {
       for (const f of ['noRangka', 'noMesin', 'namaType', 'tahunPembuatan', 'cabangPNM', 'picMekaar', 'contactPerson', 'alamat']) {
         if (it[f] !== undefined && String(it[f]).trim() !== '') d[f] = ['noRangka', 'noMesin'].includes(f) ? String(it[f]).toUpperCase().trim() : String(it[f]).trim();
       }
-      if (d.cabangPNM) d.cabangPNM = await ensureCabangPNM(d.cabangPNM, u.displayName, c);
+      if (d.cabangPNM) d.cabangPNM = await ensureCabangPNM(d.cabangPNM, u.displayName, c, masters);
       if (it.unitMekaar) {
-        const um = await ensureUnitMekaar(it.unitMekaar, { ...it, cabangPNM: d.cabangPNM }, c);
+        const um = await ensureUnitMekaar(it.unitMekaar, { ...it, cabangPNM: d.cabangPNM }, c, masters);
         if (um) Object.assign(d, { unitMekaar: um.unitMekaarName, unitMekaarId: um.id });
       }
       let branchChanged = false;
@@ -674,12 +713,13 @@ r.post('/units/bulk-update-data', HO, async (req: AuthedRequest, res) => {
           continue;
         }
         branchChanged = await changeBranch(unit, await branchFields(b.id, c), u, 'update data via Excel', c);
-        if (branchChanged) await recalcSPK(unit.spkId, c);
+        if (branchChanged) spkIds.add(unit.spkId);
       }
       if (!Object.keys(d).length) { if (branchChanged) result.updated++; else result.unchanged++; continue; }
       await update('units', 'id', unit.id, { ...d, updatedBy: u.uid, updatedByName: u.displayName, updatedAt: now() }, c);
       result.updated++;
     }
+    for (const id of spkIds) await recalcSPK(id, c);
   });
   await logActivity(u, 'BULK_UPDATE_DATA', 'units', null, `Melengkapi data ${result.updated} unit`);
   await bumpVersion();
@@ -730,6 +770,8 @@ r.post('/import', HO, async (req: AuthedRequest, res) => {
     const seen = new Set<string>();
     const branchCache = new Map<string, any>();
     let no = existing.length;
+    const previousBranch = await previousBranchFinder(spk.id, c);
+    const masters = new MasterCache();
 
     for (const raw of rows) {
       const plate = formatPlate(raw.stnkNoPolisi);
@@ -742,14 +784,14 @@ r.post('/import', HO, async (req: AuthedRequest, res) => {
 
       // Kendaraan yang pernah diservis otomatis ke bengkel sebelumnya
       if (!raw.branchId) {
-        const prev = await previousBranch(plate, noMesin, spk.id, c);
+        const prev = previousBranch(plate, noMesin);
         if (prev) { raw.branchId = prev; summary.mappedPrevious++; }
       }
       if (raw.branchId && !branchCache.has(raw.branchId)) branchCache.set(raw.branchId, await branchFields(raw.branchId, c));
       const bf = raw.branchId ? branchCache.get(raw.branchId) : await branchFields(null);
       // Nama dicocokkan longgar (abaikan spasi/tanda baca) agar tidak terbentuk master dobel
-      const pnm = await ensureCabangPNM(raw.cabangPNM, u.displayName, c);
-      const um = await ensureUnitMekaar(raw.unitMekaar, { ...raw, cabangPNM: pnm }, c);
+      const pnm = await ensureCabangPNM(raw.cabangPNM, u.displayName, c, masters);
+      const um = await ensureUnitMekaar(raw.unitMekaar, { ...raw, cabangPNM: pnm }, c, masters);
 
       const data: any = {
         spkId: spk.id, nomorSPK, stnkNoPolisi: plate, noMesin,
