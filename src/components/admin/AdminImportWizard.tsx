@@ -244,7 +244,7 @@ export default function AdminImportWizard({ onDone }: { onDone: () => void }) {
       {step === 0 && (
         <label className="card flex cursor-pointer flex-col items-center justify-center border-2 border-dashed border-slate-300 py-20 text-center transition hover:border-brand-400 hover:bg-brand-50/30"
           onDragOver={(e) => e.preventDefault()} onDrop={(e) => { e.preventDefault(); const f = e.dataTransfer.files?.[0]; if (f) onFile(f); }}>
-          <div className="mb-3 rounded-2xl bg-gradient-to-br from-brand-500 to-brand-700 p-4 text-white shadow-lg shadow-brand-900/20"><Upload size={28} /></div>
+          <div className="mb-3 rounded-2xl bg-brand-600 p-4 text-white shadow-lg shadow-brand-900/20"><Upload size={28} /></div>
           <span className="text-base font-bold">Tarik & lepas file Excel di sini, atau klik untuk memilih</span>
           <span className="mt-1 text-sm text-slate-500">.xlsx / .xls / .csv · boleh berisi beberapa nomor SPK sekaligus</span>
           <input type="file" accept=".xlsx,.xls,.csv" className="hidden" onChange={(e) => { if (e.target.files?.[0]) onFile(e.target.files[0]); e.target.value = ''; }} />
@@ -470,5 +470,5 @@ export default function AdminImportWizard({ onDone }: { onDone: () => void }) {
 }
 
 const Stat = ({ label, value, color = 'text-slate-900' }: { label: string; value: any; color?: string }) => (
-  <div className="rounded-xl bg-slate-50 p-3"><div className="text-[10px] font-bold uppercase tracking-wider text-slate-500">{label}</div><div className={cls('text-xl font-extrabold tabular-nums', color)}>{typeof value === 'number' ? value.toLocaleString('id-ID') : value}</div></div>
+  <div className="rounded-xl bg-slate-50 p-3"><div className="text-[10px] font-medium text-slate-500">{label}</div><div className={cls('text-xl font-semibold tabular-nums', color)}>{typeof value === 'number' ? value.toLocaleString('id-ID') : value}</div></div>
 );

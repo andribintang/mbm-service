@@ -4,7 +4,7 @@ import { api } from '../lib/api';
 import { formatLocalDateID, formatDateTime, getUnitPerformedServiceDate, todayYMD, exportUnits, cls } from '../lib/utils';
 import { Wrench, Pencil, MoveRight, CheckCircle2, XCircle, RotateCcw, History, AlertTriangle } from 'lucide-react';
 import { KENDALA_OPTIONS, MOVE_UNIT_REASONS, type Unit, type UnitStatus } from '../types';
-import { CopyButton, DataTable, Field, Modal, StatusBadge, type Column } from './ui';
+import { CopyButton, DataTable, Field, Modal, Plate, StatusBadge, type Column } from './ui';
 import { ChecklistPicker, useChecklist } from './checklist';
 import { MekaarPicker } from './MekaarPicker';
 
@@ -28,8 +28,8 @@ export function unitColumns(opts: { actions?: (u: Unit) => ReactNode; showSPK?: 
       value: (u) => `${u.stnkNoPolisi} ${u.noMesin} ${u.noRangka} ${u.namaType || ''} ${u.tahunPembuatan || ''}`,
       render: (u) => (
         <div className="leading-tight">
-          <span className="inline-flex items-center gap-1 font-bold text-slate-900">{u.stnkNoPolisi}<CopyButton text={u.stnkNoPolisi} /></span>
-          <div className="flex items-center gap-1 font-mono text-[11px] text-slate-500">
+          <span className="inline-flex items-center gap-1"><Plate no={u.stnkNoPolisi} /><CopyButton text={u.stnkNoPolisi} /></span>
+          <div className="mt-1 flex items-center gap-1 font-mono text-[11px] text-slate-500">
             {u.noMesin || <span className="font-sans text-rose-400">No. mesin kosong</span>}<CopyButton text={u.noMesin} className="p-0.5" />
           </div>
         </div>
@@ -86,11 +86,11 @@ export function UnitTable({ units, exportName = 'data-kendaraan', showSPK, toolb
     actions: canAct ? (u) => (
       <>
         {u.status === 'BELUM SERVIS' ? (
-          <button className="inline-flex items-center gap-1 rounded-lg bg-emerald-600 px-2 py-1 text-xs font-bold text-white shadow-sm hover:bg-emerald-700" onClick={() => setAction({ unit: u, mode: 'status' })}><Wrench size={12} />Proses</button>
+          <button className="inline-flex items-center gap-1 h-8 rounded-lg bg-emerald-600 px-2.5 text-xs font-semibold text-white hover:bg-emerald-700" onClick={() => setAction({ unit: u, mode: 'status' })}><Wrench size={12} />Proses</button>
         ) : (
-          <button className="inline-flex items-center gap-1 rounded-lg bg-slate-100 px-2 py-1 text-xs font-semibold text-slate-700 hover:bg-slate-200" onClick={() => setAction({ unit: u, mode: 'status' })}><Pencil size={12} />Ubah</button>
+          <button className="inline-flex items-center gap-1 h-8 rounded-lg border border-slate-300 px-2.5 text-xs font-semibold text-slate-700 hover:bg-slate-100" onClick={() => setAction({ unit: u, mode: 'status' })}><Pencil size={12} />Ubah</button>
         )}
-        <button title="Pindah kantor Mekaar" className="inline-flex items-center rounded-lg bg-sky-50 px-2 py-1 text-xs font-semibold text-sky-700 hover:bg-sky-100" onClick={() => setAction({ unit: u, mode: 'move' })}><MoveRight size={12} /></button>
+        <button title="Pindah kantor Mekaar" className="inline-flex items-center h-8 rounded-lg px-2 text-slate-500 hover:bg-slate-100 hover:text-slate-900" onClick={() => setAction({ unit: u, mode: 'move' })}><MoveRight size={15} /></button>
         {extraActions?.(u)}
       </>
     ) : undefined,
@@ -133,7 +133,7 @@ export function UnitDetailModal({ unitId, onClose, onAction, extraActions }: {
     { s: 'BELUM SERVIS', label: 'Reset ke Belum', icon: <RotateCcw size={15} />, cls: 'btn-secondary' },
   ];
   return (
-    <Modal open size="lg" onClose={onClose} title={<span className="inline-flex items-center gap-2">{unit.stnkNoPolisi}<CopyButton text={unit.stnkNoPolisi} /></span>}
+    <Modal open size="lg" onClose={onClose} title={<span className="inline-flex items-center gap-2"><Plate no={unit.stnkNoPolisi} size="md" /><CopyButton text={unit.stnkNoPolisi} /></span>}
       footer={canAct ? (
         <div className="flex w-full flex-wrap items-center gap-2">
           <span className="mr-auto text-xs font-semibold text-slate-500">Ubah status:</span>
@@ -155,7 +155,7 @@ export function UnitDetailModal({ unitId, onClose, onAction, extraActions }: {
       </div>
       <div className="grid gap-4 md:grid-cols-2">
         <section>
-          <h4 className="mb-2 text-xs font-bold uppercase tracking-wide text-slate-400">Kendaraan</h4>
+          <h4 className="mb-2 text-xs font-medium text-slate-500">Kendaraan</h4>
           <dl className="grid grid-cols-[110px_1fr] gap-x-3 gap-y-1.5 text-sm">
             {row('No. Mesin', unit.noMesin && <span className="inline-flex items-center gap-1 font-mono text-xs">{unit.noMesin}<CopyButton text={unit.noMesin} className="p-0.5" /></span>)}
             {row('No. Rangka', unit.noRangka && <span className="inline-flex items-center gap-1 font-mono text-xs">{unit.noRangka}<CopyButton text={unit.noRangka} className="p-0.5" /></span>)}
@@ -165,7 +165,7 @@ export function UnitDetailModal({ unitId, onClose, onAction, extraActions }: {
           </dl>
         </section>
         <section>
-          <h4 className="mb-2 text-xs font-bold uppercase tracking-wide text-slate-400">Penugasan</h4>
+          <h4 className="mb-2 text-xs font-medium text-slate-500">Penugasan</h4>
           <dl className="grid grid-cols-[110px_1fr] gap-x-3 gap-y-1.5 text-sm">
             {row('No. SPK', unit.nomorSPK)}
             {row('Bengkel', <BranchCell unit={unit} />)}
@@ -178,7 +178,7 @@ export function UnitDetailModal({ unitId, onClose, onAction, extraActions }: {
         </section>
       </div>
       <section className="mt-4 border-t border-slate-100 pt-4">
-        <h4 className="mb-2 text-xs font-bold uppercase tracking-wide text-slate-400">Hasil Servis</h4>
+        <h4 className="mb-2 text-xs font-medium text-slate-500">Hasil Servis</h4>
         <dl className="grid grid-cols-[110px_1fr] gap-x-3 gap-y-1.5 text-sm">
           {unit.status === 'TIDAK DAPAT DISERVIS' && row('Kendala', <span className="text-rose-600">{unit.alasanKendala}</span>)}
           {row('Dikerjakan', unit.status === 'SUDAH SERVIS' ? unit.serviceCompletedBy : '')}
@@ -193,7 +193,7 @@ export function UnitDetailModal({ unitId, onClose, onAction, extraActions }: {
       </section>
       {!!logs.length && (
         <section className="mt-4 border-t border-slate-100 pt-4">
-          <h4 className="mb-2 flex items-center gap-1.5 text-xs font-bold uppercase tracking-wide text-slate-400"><History size={13} />Riwayat</h4>
+          <h4 className="mb-2 flex items-center gap-1.5 text-xs font-medium text-slate-500"><History size={13} />Riwayat</h4>
           <ol className="space-y-2">
             {logs.map((l) => (
               <li key={l.id} className="flex gap-3 text-sm">

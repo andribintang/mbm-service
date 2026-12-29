@@ -5,6 +5,7 @@ import {
 } from 'lucide-react';
 import { api } from '../lib/api';
 import { cls, daysUntil, formatLocalDateID, isoToLocalYMD, pct, todayYMD } from '../lib/utils';
+import { Plate } from './ui';
 import type { CompanySettings, SPK } from '../types';
 
 type PubUnit = {
@@ -33,11 +34,11 @@ type Theme = ReturnType<typeof themeOf>;
 function themeOf(dark: boolean) {
   return dark
     ? {
-      bg: 'bg-[#070b14] text-slate-100', card: 'bg-slate-900/70 border-white/[0.07] shadow-[0_1px_0_rgb(255_255_255/0.04)_inset]', muted: 'text-slate-400', faint: 'text-slate-500',
+      bg: 'bg-[#131517] text-slate-100', card: 'bg-[#1c1f22] border-white/10', muted: 'text-slate-400', faint: 'text-slate-400',
       input: 'bg-slate-900 border-white/10 text-slate-100 hover:bg-slate-800', row: 'border-white/[0.06]', track: 'bg-white/[0.07]', hover: 'hover:bg-white/[0.03]', strong: 'text-white',
     }
     : {
-      bg: 'bg-[#f4f6fb] text-slate-800', card: 'bg-white border-slate-200/80 shadow-[0_1px_2px_rgb(15_23_42/0.04),0_8px_24px_-12px_rgb(15_23_42/0.08)]', muted: 'text-slate-500', faint: 'text-slate-400',
+      bg: 'bg-slate-50 text-slate-800', card: 'bg-white border-slate-200', muted: 'text-slate-500', faint: 'text-slate-500',
       input: 'bg-white border-slate-200 text-slate-700 hover:bg-slate-50', row: 'border-slate-100', track: 'bg-slate-100', hover: 'hover:bg-slate-50', strong: 'text-slate-900',
     };
 }
@@ -47,7 +48,7 @@ function Card({ T, dark, title, icon, right, children, className }: { T: Theme; 
     <section className={cls('flex min-h-0 flex-col rounded-2xl border p-4', T.card, className)}>
       <header className="mb-3 flex items-center gap-2">
         <span className={cls('flex h-7 w-7 items-center justify-center rounded-lg', dark ? 'bg-white/[0.06] text-slate-300' : 'bg-slate-100 text-slate-600')}>{icon}</span>
-        <h3 className={cls('text-[15px] font-bold tracking-tight', T.strong)}>{title}</h3>
+        <h3 className={cls('text-base font-semibold', T.strong)}>{title}</h3>
         <div className="ml-auto">{right}</div>
       </header>
       {children}
@@ -62,12 +63,12 @@ function Kpi({ T, dark, label, value, sub, icon, tone, onClick }: { T: Theme; da
       sky: 'bg-sky-500/12 text-sky-500', violet: 'bg-violet-500/12 text-violet-500',
     };
     return (
-      <button onClick={onClick} disabled={!onClick} className={cls('group flex flex-col rounded-2xl border p-4 text-left transition', T.card, onClick && 'hover:-translate-y-0.5 hover:shadow-lg')}>
+      <button onClick={onClick} disabled={!onClick} className={cls('group flex flex-col rounded-2xl border p-4 text-left transition', T.card, onClick && 'hover:border-slate-400/60')}>
         <div className="flex items-center justify-between">
-          <span className={cls('text-[11px] font-bold uppercase tracking-[0.08em]', T.muted)}>{label}</span>
+          <span className={cls('text-[13px] font-medium', T.muted)}>{label}</span>
           <span className={cls('flex h-8 w-8 items-center justify-center rounded-xl', tones[tone])}>{icon}</span>
         </div>
-        <div className={cls('mt-2 text-[2.1rem] font-extrabold leading-none tabular-nums tracking-tight', T.strong)}>{value}</div>
+        <div className={cls('mt-2 text-[2.1rem] font-semibold leading-none tabular-nums', T.strong)}>{value}</div>
         {sub && <div className={cls('mt-2 text-xs font-medium', T.muted)}>{sub}</div>}
       </button>
     );
@@ -215,17 +216,16 @@ export default function PublicDashboard({ onExit }: { onExit: () => void }) {
 
   const R = 54, C = 2 * Math.PI * R;
   const maxTrend = Math.max(1, ...trend.map((x) => x.n));
-  const medal = ['bg-amber-400 text-amber-950', 'bg-slate-300 text-slate-800', 'bg-orange-300 text-orange-950'];
+  const medal = dark ? ['bg-white text-slate-900'] : ['bg-slate-800 text-white'];
 
   return (
-    <div className={cls('min-h-full', T.bg)}>
-      <div className="h-1 w-full bg-gradient-to-r from-brand-700 via-brand-500 to-amber-400" />
+    <div className={cls('min-h-full', T.bg, dark && 'tv-dark')}>
       <div className="mx-auto max-w-[2200px] p-4 lg:p-6">
         <header className="mb-5 flex flex-wrap items-center gap-4">
           {s?.logoIconUrl ? <img src={s.logoIconUrl} className="h-12 w-12 rounded-2xl bg-white object-contain p-1 shadow-sm ring-1 ring-black/5" /> :
-            <div className="flex h-12 w-12 items-center justify-center rounded-2xl bg-gradient-to-br from-brand-600 to-brand-800 text-sm font-black text-white shadow-lg shadow-brand-900/20">MBM</div>}
+            <div className="flex h-12 w-12 items-center justify-center rounded-2xl bg-brand-600 text-sm font-bold text-white">MBM</div>}
           <div className="min-w-0">
-            <h1 className={cls('text-xl font-extrabold tracking-tight lg:text-[1.65rem]', T.strong)}>
+            <h1 className={cls('text-xl font-semibold lg:text-[1.65rem]', T.strong)}>
               {s?.shortName || 'MBM Service'} <span className={cls('font-semibold', T.faint)}>·</span> Monitoring Servis Armada Mekaar
             </h1>
             <div className={cls('mt-0.5 flex flex-wrap items-center gap-x-3 gap-y-1 text-sm', T.muted)}>
@@ -263,24 +263,22 @@ export default function PublicDashboard({ onExit }: { onExit: () => void }) {
         {/* Ringkasan */}
         <div className="grid gap-4 lg:grid-cols-12">
           <section className={cls('relative overflow-hidden rounded-2xl border p-5 lg:col-span-4', T.card)}>
-            <div className="pointer-events-none absolute -right-16 -top-16 h-48 w-48 rounded-full bg-emerald-500/10 blur-3xl" />
             <div className="flex items-center gap-5">
               <div className="relative h-36 w-36 shrink-0">
                 <svg viewBox="0 0 128 128" className="h-full w-full -rotate-90">
                   <circle cx="64" cy="64" r={R} fill="none" strokeWidth="12" className={dark ? 'stroke-white/[0.07]' : 'stroke-slate-100'} />
-                  <circle cx="64" cy="64" r={R} fill="none" strokeWidth="12" strokeLinecap="round" stroke="url(#g1)"
+                  <circle cx="64" cy="64" r={R} fill="none" strokeWidth="12" strokeLinecap="round" stroke="var(--color-emerald-500)"
                     strokeDasharray={`${(progress / 100) * C} ${C}`} className="transition-all duration-700" />
-                  <defs><linearGradient id="g1" x1="0" y1="0" x2="1" y2="1"><stop offset="0%" stopColor="#10b981" /><stop offset="100%" stopColor="#0ea5e9" /></linearGradient></defs>
                 </svg>
                 <div className="absolute inset-0 flex flex-col items-center justify-center">
-                  <span className={cls('text-3xl font-extrabold tabular-nums tracking-tight', T.strong)}>{progress}%</span>
-                  <span className={cls('text-[11px] font-semibold uppercase tracking-wider', T.muted)}>Progres</span>
+                  <span className={cls('text-3xl font-semibold tabular-nums', T.strong)}>{progress}%</span>
+                  <span className={cls('text-[13px] font-medium', T.muted)}>Progres</span>
                 </div>
               </div>
               <div className="min-w-0 flex-1 space-y-3">
                 <div>
-                  <div className={cls('text-[11px] font-bold uppercase tracking-[0.08em]', T.muted)}>Total unit dalam SPK</div>
-                  <button className={cls('text-4xl font-extrabold tabular-nums tracking-tight', T.strong)} onClick={() => setDrill({ title: 'Total Unit', units })}>{nf(units.length)}</button>
+                  <div className={cls('text-[13px] font-medium', T.muted)}>Total unit dalam SPK</div>
+                  <button className={cls('text-4xl font-semibold tabular-nums', T.strong)} onClick={() => setDrill({ title: 'Total Unit', units })}>{nf(units.length)}</button>
                   <div className={cls('text-xs', T.muted)}>dari {nf(spks.length)} SPK {status === 'AKTIF' ? 'aktif' : ''}</div>
                 </div>
                 <Stack T={T} a={sudah.length} b={gagal.length} total={units.length} h="h-3" />
@@ -311,8 +309,8 @@ export default function PublicDashboard({ onExit }: { onExit: () => void }) {
             <Card T={T} dark={dark} title="Progres SPK" icon={<Bike size={15} />} right={<span className={cls('text-xs', T.muted)}>Klik baris untuk detail unit</span>}>
               <div className="max-h-[46vh] overflow-auto">
                 <table className="min-w-full text-sm">
-                  <thead className={cls('sticky top-0 z-10', dark ? 'bg-slate-900' : 'bg-white')}>
-                    <tr className={cls('text-left text-[11px] font-bold uppercase tracking-wider', T.muted)}>
+                  <thead className={cls('sticky top-0 z-10', dark ? 'bg-[#1c1f22]' : 'bg-white')}>
+                    <tr className={cls('text-left text-[13px] font-medium', T.muted)}>
                       <th className="py-2 pr-3">No. SPK</th><th className="pr-3">Masa berlaku</th>
                       <th className="pr-3 text-right">Unit</th><th className="pr-3 text-right">Sudah</th><th className="pr-3 text-right">Gagal</th><th className="pr-3 text-right">Belum</th>
                       <th className="w-[28%] pl-2">Progres</th>
@@ -391,7 +389,7 @@ export default function PublicDashboard({ onExit }: { onExit: () => void }) {
                   <div key={u.id} className={cls('flex items-center gap-3 border-t py-2 text-sm md:[&:nth-child(-n+2)]:border-t-0 first:border-t-0', T.row)}>
                     <span className="h-2 w-2 shrink-0 rounded-full bg-emerald-500" />
                     <div className="min-w-0 flex-1">
-                      <div className={cls('font-bold', T.strong)}>{u.stnkNoPolisi} <span className={cls('font-normal', T.muted)}>· {u.namaType}</span></div>
+                      <div className="mb-1 flex items-center gap-2"><Plate no={u.stnkNoPolisi} /><span className={T.muted}>{u.namaType}</span></div>
                       <div className={cls('truncate text-xs', T.muted)}><Building2 size={11} className="mr-1 inline" />{u.branchName || '-'}{u.cabangPNM ? ` · ${u.cabangPNM}` : ''}</div>
                     </div>
                     <span className={cls('shrink-0 text-xs tabular-nums', T.faint)}>{timeAgo(u.serviceCompletedAt, clock.getTime())}</span>
@@ -409,10 +407,10 @@ export default function PublicDashboard({ onExit }: { onExit: () => void }) {
                 {leaderboard.map((b, i) => (
                   <div key={b.id}>
                     <div className="flex items-center gap-2 text-sm">
-                      <span className={cls('flex h-6 w-6 shrink-0 items-center justify-center rounded-full text-[11px] font-extrabold', medal[i] || (dark ? 'bg-white/10 text-slate-300' : 'bg-slate-100 text-slate-500'))}>{i + 1}</span>
+                      <span className={cls('flex h-6 w-6 shrink-0 items-center justify-center rounded-full text-[11px] font-semibold', medal[i] || (dark ? 'bg-white/10 text-slate-300' : 'bg-slate-100 text-slate-500'))}>{i + 1}</span>
                       <span className={cls('min-w-0 flex-1 truncate font-semibold', T.strong)}>{b.name}{b.today > 0 && <span className="ml-2 rounded-full bg-sky-500/10 px-1.5 py-px text-[10px] font-bold text-sky-600">+{nf(b.today)} hari ini</span>}</span>
                       <span className={cls('text-xs tabular-nums', T.muted)}>{nf(b.actual)}/{nf(b.target)}</span>
-                      <span className={cls('w-14 text-right font-extrabold tabular-nums', T.strong)}>{b.pct}%</span>
+                      <span className={cls('w-14 text-right font-semibold tabular-nums', T.strong)}>{b.pct}%</span>
                     </div>
                     <div className="mt-1.5 pl-8"><Stack T={T} a={b.actual} b={b.gagal} total={Math.max(b.target, b.actual + b.gagal)} h="h-2" /></div>
                   </div>
@@ -458,11 +456,11 @@ export default function PublicDashboard({ onExit }: { onExit: () => void }) {
             </div>
             <div className="overflow-auto p-4">
               <table className="min-w-full text-sm">
-                <thead><tr className={cls('text-left text-[11px] font-bold uppercase tracking-wider', T.muted)}><th className="py-1.5">No. Polisi</th><th>Tipe</th><th>SPK</th><th>Cabang Bengkel</th><th>Unit Mekaar</th><th>Status</th><th>Tanggal</th></tr></thead>
+                <thead><tr className={cls('text-left text-[13px] font-medium', T.muted)}><th className="py-1.5">No. Polisi</th><th>Tipe</th><th>SPK</th><th>Cabang Bengkel</th><th>Unit Mekaar</th><th>Status</th><th>Tanggal</th></tr></thead>
                 <tbody>
                   {drill.units.slice(0, 1000).map((u) => (
                     <tr key={u.id} className={cls('border-t', T.row)}>
-                      <td className={cls('py-1.5 font-bold', T.strong)}>{u.stnkNoPolisi}</td><td>{u.namaType}</td><td>{u.nomorSPK}</td>
+                      <td className="py-1.5"><Plate no={u.stnkNoPolisi} /></td><td>{u.namaType}</td><td>{u.nomorSPK}</td>
                       <td>{u.branchName || ((poolOf.get(u.spkId) || []).length ? <span className="text-sky-600">Bebas diambil</span> : <span className="text-amber-600">Belum dialokasi</span>)}</td>
                       <td>{u.unitMekaar}</td>
                       <td className={u.status === SUDAH ? 'text-emerald-600' : u.status === BELUM ? 'text-amber-600' : 'text-rose-500'}>{u.status === GAGAL ? `GAGAL · ${u.alasanKendala || '-'}` : u.status}</td>

@@ -227,7 +227,7 @@ export function ImportExcelModal({
                       <tr key={r.__row} className={r.status === 'error' ? 'bg-rose-50/40' : ''}>
                         <td className="td font-mono text-xs text-slate-400">{r.__row}</td>
                         <td className="td">
-                          <span className={cls('rounded-full px-2 py-0.5 text-[11px] font-bold ring-1 ring-inset', badge[r.status])}>{badgeText[r.status]}</span>
+                          <span className={cls('rounded px-1.5 py-0.5 text-xs font-medium ring-1 ring-inset', badge[r.status])}>{badgeText[r.status]}</span>
                           {r.error && <div className="mt-0.5 max-w-[220px] truncate text-[11px] text-rose-600" title={r.error}>{r.error}</div>}
                         </td>
                         {columns.filter((c) => c.key !== 'password').map((c) => <td key={c.key} className="td max-w-[200px] truncate text-xs">{r.data[c.key] || <span className="text-slate-300">-</span>}</td>)}

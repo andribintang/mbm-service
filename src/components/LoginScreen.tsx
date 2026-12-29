@@ -38,67 +38,68 @@ export default function LoginScreen({ onOpenPublic }: { onOpenPublic: () => void
   };
 
   return (
-    <div className="relative flex min-h-full items-center justify-center overflow-hidden bg-ink-900 p-4">
-      <div className="pointer-events-none absolute -left-32 -top-32 h-96 w-96 rounded-full bg-brand-700/40 blur-3xl" />
-      <div className="pointer-events-none absolute -bottom-40 -right-24 h-[28rem] w-[28rem] rounded-full bg-brand-900/50 blur-3xl" />
-      <div className="relative grid w-full max-w-5xl items-center gap-10 lg:grid-cols-2">
-        <div className="hidden text-white lg:block">
-          {settings?.logoUrl ? <img src={settings.logoUrl} alt="logo" className="mb-6 h-14 object-contain" /> :
-            <div className="mb-6 flex h-14 w-14 items-center justify-center rounded-2xl bg-gradient-to-br from-brand-500 to-brand-800 text-lg font-black shadow-xl shadow-brand-900/40">MBM</div>}
-          <h1 className="text-4xl font-extrabold leading-tight tracking-tight">Servis armada Mekaar,<br /><span className="bg-gradient-to-r from-brand-400 to-amber-300 bg-clip-text text-transparent">terpantau real-time.</span></h1>
-          <p className="mt-4 max-w-md text-slate-400">{settings?.companyName || 'PT Bintang Motor'} · {settings?.shortName || 'MBM Service'} — kelola SPK, pantau progres bengkel, dan catat servis langsung dari lapangan.</p>
-          <div className="mt-8 grid max-w-md grid-cols-3 gap-3 text-sm">
-            {['Scan plat AI', 'Checklist servis', 'Dashboard live'].map((t) => <div key={t} className="rounded-xl bg-white/5 px-3 py-2.5 text-center font-semibold text-slate-300 ring-1 ring-white/10">{t}</div>)}
+    <div className="grid min-h-full bg-white lg:grid-cols-[minmax(0,5fr)_minmax(0,6fr)]">
+      <aside className="hidden flex-col justify-between bg-brand-700 p-12 text-white lg:flex xl:p-16">
+        <div className="flex items-center gap-3">
+          {settings?.logoIconUrl && <img src={settings.logoIconUrl} alt="" className="h-11 w-11 rounded-xl bg-white object-contain p-1" />}
+          <div className="leading-tight"><div className="text-lg font-semibold">{settings?.shortName || 'MBM Service'}</div><div className="text-sm text-brand-100">{settings?.companyName || 'PT Bintang Motor'}</div></div>
+        </div>
+        <div>
+          <div aria-hidden className="mb-10 text-[clamp(2.5rem,5vw,4.5rem)]"><span className="plate border-[3px]">B 1234 MBM</span></div>
+          <h1 className="max-w-[16ch] text-4xl font-semibold leading-tight">Servis armada Mekaar, dari SPK sampai selesai.</h1>
+          <p className="mt-4 max-w-[48ch] text-brand-100">Kelola SPK, bagi unit ke bengkel, dan catat hasil servis langsung dari lapangan.</p>
+        </div>
+        <button onClick={onOpenPublic} className="inline-flex items-center gap-2 self-start text-sm font-medium text-white underline decoration-white/40 underline-offset-4 hover:decoration-white">
+          <MonitorPlay size={16} />Buka dashboard publik (layar TV)
+        </button>
+      </aside>
+      <main className="flex flex-col justify-center px-5 py-10 sm:px-10">
+        <div className="mx-auto w-full max-w-sm">
+          <div className="mb-8 lg:hidden">
+            {settings?.logoUrl ? <img src={settings.logoUrl} alt={settings.companyName || ''} className="mb-3 h-12 object-contain" /> :
+              <div className="mb-3 flex h-12 w-12 items-center justify-center rounded-xl bg-brand-600 text-sm font-bold text-white">MBM</div>}
+            <div className="text-lg font-semibold leading-tight text-slate-900">{settings?.shortName || 'MBM Service'}</div>
+            <div className="text-sm text-slate-500">{settings?.companyName || 'PT Bintang Motor'}</div>
           </div>
-        </div>
-        <div className="mx-auto w-full max-w-md">
-        <div className="mb-6 text-center text-white lg:hidden">
-          {settings?.logoUrl ? <img src={settings.logoUrl} alt="logo" className="mx-auto mb-3 h-14 object-contain" /> :
-            <div className="mx-auto mb-3 flex h-14 w-14 items-center justify-center rounded-2xl bg-gradient-to-br from-brand-500 to-brand-800 text-lg font-black">MBM</div>}
-          <h1 className="text-2xl font-extrabold">{settings?.shortName || 'MBM Service'}</h1>
-          <p className="text-sm text-slate-400">{settings?.companyName || 'PT Bintang Motor'} · Monitoring Servis Armada Mekaar</p>
-        </div>
-        <div className="card p-6 shadow-2xl sm:p-8">
-          <h2 className="mb-1 hidden text-xl font-extrabold text-slate-900 lg:block">{tab === 'login' ? 'Selamat datang kembali' : 'Buat akun baru'}</h2>
-          <p className="mb-5 hidden text-sm text-slate-500 lg:block">{tab === 'login' ? 'Masuk untuk melanjutkan.' : 'Akun aktif setelah disetujui Admin HO.'}</p>
-          <div className="mb-4"><Tabs value={tab} onChange={(v) => { setTab(v); setErr(''); }} tabs={[{ value: 'login', label: 'Masuk' }, { value: 'register', label: 'Daftar Akun' }]} /></div>
-          {err && <div className="mb-3 rounded-lg bg-rose-50 px-3 py-2 text-sm text-rose-700">{err}</div>}
+          {settings?.logoUrl && <img src={settings.logoUrl} alt={settings.companyName || ''} className="mb-8 hidden h-12 object-contain lg:block" />}
+          <h2 className="text-2xl font-semibold text-slate-900">{tab === 'login' ? 'Masuk ke akun Anda' : 'Daftar akun baru'}</h2>
+          <div className="mb-6 mt-5"><Tabs value={tab} onChange={(v) => { setTab(v); setErr(''); }} tabs={[{ value: 'login', label: 'Masuk' }, { value: 'register', label: 'Daftar Akun' }]} /></div>
+          {err && <div role="alert" className="mb-4 rounded-xl bg-rose-50 px-3 py-2.5 text-sm text-rose-700">{err}</div>}
           {tab === 'login' ? (
-            <form onSubmit={doLogin} className="space-y-3">
-              <Field label="Email"><input className="input" type="email" required value={email} onChange={(e) => setEmail(e.target.value)} autoComplete="username" /></Field>
-              <Field label="Password"><input className="input" type="password" required value={password} onChange={(e) => setPassword(e.target.value)} autoComplete="current-password" /></Field>
-              <button className="btn-primary h-11 w-full" disabled={busy}><LogIn size={16} />{busy ? 'Memproses…' : 'Masuk'}</button>
+            <form onSubmit={doLogin} className="space-y-4">
+              <Field label="Email"><input className="input h-11" type="email" required value={email} onChange={(e) => setEmail(e.target.value)} autoComplete="username" /></Field>
+              <Field label="Password"><input className="input h-11" type="password" required value={password} onChange={(e) => setPassword(e.target.value)} autoComplete="current-password" /></Field>
+              <button className="btn-primary h-12 w-full" disabled={busy}><LogIn size={16} />{busy ? 'Memproses…' : 'Masuk'}</button>
             </form>
           ) : (
-            <form onSubmit={doRegister} className="space-y-3">
-              <Field label="Nama Lengkap"><input className="input" required value={reg.displayName} onChange={(e) => setReg({ ...reg, displayName: e.target.value })} /></Field>
-              <Field label="Email"><input className="input" type="email" required value={reg.email} onChange={(e) => setReg({ ...reg, email: e.target.value })} /></Field>
-              <Field label="No. HP / WhatsApp"><input className="input" value={reg.phone} onChange={(e) => setReg({ ...reg, phone: e.target.value })} /></Field>
+            <form onSubmit={doRegister} className="space-y-4">
+              <Field label="Nama Lengkap"><input className="input h-11" required value={reg.displayName} onChange={(e) => setReg({ ...reg, displayName: e.target.value })} /></Field>
+              <Field label="Email"><input className="input h-11" type="email" required value={reg.email} onChange={(e) => setReg({ ...reg, email: e.target.value })} /></Field>
+              <Field label="No. HP / WhatsApp"><input className="input h-11" value={reg.phone} onChange={(e) => setReg({ ...reg, phone: e.target.value })} /></Field>
               <div className="grid grid-cols-2 gap-3">
                 <Field label="Daftar sebagai">
-                  <select className="input" value={reg.role} onChange={(e) => setReg({ ...reg, role: e.target.value })}>
+                  <select className="input h-11" value={reg.role} onChange={(e) => setReg({ ...reg, role: e.target.value })}>
                     <option value="MEKANIK">Mekanik</option><option value="ADMIN_CABANG">Admin Cabang</option>
                   </select>
                 </Field>
                 <Field label="Cabang Bengkel">
-                  <select className="input" required value={reg.branchId} onChange={(e) => setReg({ ...reg, branchId: e.target.value })}>
+                  <select className="input h-11" required value={reg.branchId} onChange={(e) => setReg({ ...reg, branchId: e.target.value })}>
                     <option value="">— Pilih —</option>
                     {branches.map((b) => <option key={b.id} value={b.id}>{b.branchName}</option>)}
                   </select>
                 </Field>
               </div>
-              <Field label="Password (min. 6)"><input className="input" type="password" required minLength={6} value={reg.password} onChange={(e) => setReg({ ...reg, password: e.target.value })} /></Field>
-              <button className="btn-primary w-full py-2.5" disabled={busy}><UserPlus size={16} />{busy ? 'Mengirim…' : 'Kirim Pendaftaran'}</button>
+              <Field label="Password (min. 6)"><input className="input h-11" type="password" required minLength={6} value={reg.password} onChange={(e) => setReg({ ...reg, password: e.target.value })} /></Field>
+              <button className="btn-primary h-12 w-full" disabled={busy}><UserPlus size={16} />{busy ? 'Mengirim…' : 'Kirim Pendaftaran'}</button>
               <p className="text-center text-xs text-slate-500">Akun aktif setelah disetujui Admin HO.</p>
             </form>
           )}
+          <div className="mt-6 space-y-3 lg:hidden">
+            <InstallAppButton />
+            <button onClick={onOpenPublic} className="btn-ghost h-11 w-full"><MonitorPlay size={16} />Buka dashboard publik</button>
+          </div>
         </div>
-        <button onClick={onOpenPublic} className="mx-auto mt-4 flex items-center gap-2 rounded-xl bg-white/5 px-4 py-2 text-sm font-semibold text-slate-300 ring-1 ring-white/10 hover:bg-white/10 hover:text-white">
-          <MonitorPlay size={16} />Buka Public Dashboard (Layar TV)
-        </button>
-        <div className="mt-4 lg:hidden"><InstallAppButton dark /></div>
-        </div>
-      </div>
+      </main>
     </div>
   );
 }

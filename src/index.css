@@ -1,40 +1,96 @@
 @import "tailwindcss";
 
+/* Font lokal (tanpa Google Fonts). Archivo: lebar normal untuk teks, lebar sempit (75%) untuk plat nomor. */
+@font-face {
+  font-family: 'Archivo';
+  src: url('./assets/fonts/archivo-latin.woff2') format('woff2');
+  font-weight: 400 800;
+  font-stretch: 75% 100%;
+  font-display: swap;
+}
+
+/* Token desain. Mengubah nilai di sini berlaku ke seluruh aplikasi.
+   Aturan warna: merah brand = aksi utama & menu aktif; hijau/kuning/merah muda = status unit saja. */
 @theme {
-  --color-brand-50: #fef2f2;
-  --color-brand-100: #fee2e2;
-  --color-brand-200: #fecaca;
-  --color-brand-500: #ef4444;
-  --color-brand-600: #dc2626;
-  --color-brand-700: #b91c1c;
-  --color-brand-800: #991b1b;
-  --color-brand-900: #7f1d1d;
-  --color-ink-900: #0b1220;
-  --color-ink-800: #111a2e;
-  --color-ink-700: #1b2640;
-  --font-sans: 'Plus Jakarta Sans', ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
-  --shadow-soft: 0 1px 2px rgb(15 23 42 / 0.04), 0 8px 24px -12px rgb(15 23 42 / 0.12);
-  --shadow-lift: 0 2px 4px rgb(15 23 42 / 0.05), 0 16px 32px -12px rgb(15 23 42 / 0.18);
+  --color-brand-50: #fdf3f2;
+  --color-brand-100: #fae3e1;
+  --color-brand-200: #f3c4c0;
+  --color-brand-500: #d13a33;
+  --color-brand-600: #b92620;
+  --color-brand-700: #a11d19;
+  --color-brand-800: #841916;
+  --color-brand-900: #641513;
+  --color-ink-900: #1d2024;
+  --color-ink-800: #2a2e33;
+  --color-ink-700: #3a3f46;
+
+  /* Abu-abu netral */
+  --color-slate-50: #f6f7f7;
+  --color-slate-100: #eeeff0;
+  --color-slate-200: #dfe1e3;
+  --color-slate-300: #c5c8cc;
+  --color-slate-400: #868c93;
+  --color-slate-500: #636970;
+  --color-slate-600: #4b5057;
+  --color-slate-700: #383c42;
+  --color-slate-800: #282b30;
+  --color-slate-900: #1a1c1f;
+
+  /* Warna status, sedikit lebih tenang dari bawaan */
+  --color-emerald-500: #23946a;
+  --color-emerald-600: #177a55;
+  --color-emerald-700: #126144;
+  --color-amber-300: #ebc26a;
+  --color-amber-500: #dc9a1f;
+  --color-amber-600: #a96a08;
+  --color-amber-700: #875307;
+  --color-rose-500: #d64a5b;
+  --color-rose-600: #bb3245;
+  --color-rose-700: #982637;
+  --color-sky-500: #3a83bd;
+  --color-sky-600: #286b9f;
+  --color-sky-700: #20557f;
+
+  /* Sudut lebih tegas */
+  --radius-lg: 6px;
+  --radius-xl: 8px;
+  --radius-2xl: 10px;
+  --radius-3xl: 12px;
+
+  --font-sans: 'Archivo', ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
+  --shadow-soft: 0 1px 2px rgb(26 28 31 / 0.04);
+  --shadow-lift: 0 4px 16px -4px rgb(26 28 31 / 0.12);
 }
 
 html, body, #root { height: 100%; }
-body { @apply bg-slate-50 text-slate-800 antialiased; font-feature-settings: 'cv11', 'ss01'; }
+body { @apply bg-slate-50 text-slate-800 antialiased; }
 ::selection { @apply bg-brand-100 text-brand-900; }
-* { scrollbar-width: thin; scrollbar-color: #cbd5e1 transparent; }
+* { scrollbar-width: thin; scrollbar-color: #c5c8cc transparent; }
+textarea { @apply py-2; }
+textarea:not([class*='h-']) { height: auto; }
+input[type='radio'], input[type='checkbox'] { accent-color: var(--color-brand-600); }
+/* Warna status lebih terang agar terbaca di dashboard TV mode gelap */
+.tv-dark { --color-emerald-600: #4fc596; --color-emerald-500: #35ad7f; --color-amber-600: #e8b04a; --color-rose-600: #ee7685; --color-rose-500: #e5677a; --color-sky-600: #6bb0e4; }
+hr { border-color: var(--color-slate-200); }
+input[type='file'] { @apply text-sm text-slate-600; }
+input[type='file']::file-selector-button { @apply mr-3 h-9 cursor-pointer rounded-lg border border-slate-300 bg-white px-3 text-sm font-semibold text-slate-700; }
+:where(button, a, [role='button']):focus-visible { outline: 2px solid var(--color-brand-600); outline-offset: 2px; }
 
-@utility input { @apply h-10 w-full rounded-xl border border-slate-200 bg-white px-3 text-sm shadow-[inset_0_1px_1px_rgb(15_23_42/0.03)] outline-none transition placeholder:text-slate-400 hover:border-slate-300 focus:border-brand-500 focus:ring-4 focus:ring-brand-500/10 disabled:bg-slate-100; }
-@utility label { @apply mb-1.5 block text-xs font-semibold text-slate-600; }
-@utility btn { @apply inline-flex h-10 items-center justify-center gap-1.5 rounded-xl px-3.5 text-sm font-semibold whitespace-nowrap transition select-none active:scale-[0.98] disabled:pointer-events-none disabled:opacity-50; }
-@utility btn-primary { @apply btn bg-gradient-to-b from-brand-600 to-brand-700 text-white shadow-sm shadow-brand-900/20 hover:from-brand-700 hover:to-brand-800; }
-@utility btn-secondary { @apply btn border border-slate-200 bg-white text-slate-700 shadow-sm hover:border-slate-300 hover:bg-slate-50; }
+@utility input { @apply h-10 w-full rounded-xl border border-slate-300 bg-white px-3 text-sm outline-none transition-colors placeholder:text-slate-400 hover:border-slate-400 focus:border-brand-600 focus:ring-3 focus:ring-brand-600/15 disabled:bg-slate-100; }
+@utility label { @apply mb-1.5 block text-[13px] font-medium text-slate-700; }
+@utility btn { @apply inline-flex h-10 items-center justify-center gap-2 rounded-xl px-3.5 text-sm font-semibold whitespace-nowrap transition-colors select-none disabled:pointer-events-none disabled:opacity-50; }
+@utility btn-primary { @apply btn bg-brand-600 text-white hover:bg-brand-700 active:bg-brand-800; }
+@utility btn-secondary { @apply btn border border-slate-300 bg-white text-slate-700 hover:bg-slate-50 active:bg-slate-100; }
 @utility btn-ghost { @apply btn text-slate-600 hover:bg-slate-100; }
-@utility btn-danger { @apply btn bg-rose-600 text-white shadow-sm hover:bg-rose-700; }
-@utility btn-success { @apply btn bg-gradient-to-b from-emerald-500 to-emerald-600 text-white shadow-sm shadow-emerald-900/20 hover:from-emerald-600 hover:to-emerald-700; }
-@utility btn-warning { @apply btn bg-amber-500 text-white hover:bg-amber-600; }
-@utility card { @apply rounded-2xl border border-slate-200/80 bg-white shadow-[var(--shadow-soft)]; }
-@utility chip { @apply inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[11px] font-bold; }
-@utility th { @apply whitespace-nowrap px-2.5 py-2.5 text-left text-[11px] font-bold uppercase tracking-wider text-slate-500; }
-@utility td { @apply whitespace-nowrap px-2.5 py-2.5 text-sm; }
+@utility btn-danger { @apply btn bg-rose-600 text-white hover:bg-rose-700; }
+@utility btn-success { @apply btn bg-emerald-600 text-white hover:bg-emerald-700; }
+@utility btn-warning { @apply btn bg-amber-600 text-white hover:bg-amber-700; }
+@utility card { @apply rounded-2xl border border-slate-200 bg-white; }
+@utility chip { @apply inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-xs font-medium; }
+@utility th { @apply whitespace-nowrap px-3 py-2.5 text-left text-xs font-medium text-slate-500; }
+@utility td { @apply whitespace-nowrap px-3 py-2.5 text-sm; }
+/* Plat nomor: meniru plat putih Indonesia (latar putih, huruf & garis tepi hitam) */
+@utility plate { @apply inline-block whitespace-nowrap rounded-[4px] border-[1.5px] border-slate-900 bg-white text-slate-900; font-weight: 700; font-stretch: 75%; letter-spacing: 0.04em; line-height: 1; padding: 0.24em 0.45em 0.2em; }
 
 @keyframes fade-up { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: none; } }
 .animate-in { animation: fade-up 0.25s ease-out both; }
