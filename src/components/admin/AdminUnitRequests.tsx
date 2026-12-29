@@ -5,7 +5,7 @@ import { api } from '../../lib/api';
 import { cls, compressImage, exportRows, formatDateTime, todayYMD } from '../../lib/utils';
 import type { UnitRequest } from '../../types';
 import { MekaarPicker } from '../MekaarPicker';
-import { BulkBar, BulkBtn, DataTable, Field, IconBtn, Modal, NamePreview, PageHeader, StackCell, StatTiles, StatusBadge, Tabs } from '../ui';
+import { Plate, BulkBar, BulkBtn, DataTable, Field, IconBtn, Modal, NamePreview, PageHeader, StackCell, StatTiles, StatusBadge, Tabs } from '../ui';
 
 type Tab = 'PENDING' | 'APPROVED' | 'REJECTED';
 type Skip = { name: string; reason: string };
@@ -24,24 +24,23 @@ const plateOf = (r: UnitRequest) => r.stnkNoPolisi;
 
 function ReqBadge({ s }: { s: Tab }) {
   return (
-    <span className={cls('inline-flex items-center gap-1.5 whitespace-nowrap rounded-full px-2 py-0.5 text-[11px] font-bold ring-1 ring-inset', REQ_STYLE[s])}>
+    <span className={cls('inline-flex items-center gap-1.5 whitespace-nowrap rounded px-1.5 py-0.5 text-xs font-medium ring-1 ring-inset', REQ_STYLE[s])}>
       <span className={cls('h-1.5 w-1.5 rounded-full', REQ_DOT[s])} />{REQ_LABEL[s]}
     </span>
   );
 }
 function SourceBadge({ r }: { r: UnitRequest }) {
   return isExtra(r)
-    ? <span className="inline-flex whitespace-nowrap rounded-full bg-violet-50 px-2 py-0.5 text-[11px] font-bold text-violet-700 ring-1 ring-inset ring-violet-200">SPK Tambahan</span>
-    : <span className="inline-flex whitespace-nowrap rounded-full bg-sky-50 px-2 py-0.5 text-[11px] font-bold text-sky-700 ring-1 ring-inset ring-sky-200">Mekanik</span>;
+    ? <span className="inline-flex whitespace-nowrap rounded bg-violet-50 px-1.5 py-0.5 text-xs font-medium text-violet-700">SPK Tambahan</span>
+    : <span className="inline-flex whitespace-nowrap rounded bg-sky-50 px-1.5 py-0.5 text-xs font-medium text-sky-700">Mekanik</span>;
 }
 /** Sel nopol bergaya plat nomor + no. mesin. */
 function PlateCell({ r }: { r: UnitRequest }) {
   return (
     <div className="flex min-w-0 items-center gap-3">
-      <div className="hidden h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-gradient-to-br from-slate-700 to-slate-900 text-white shadow-sm ring-1 ring-black/5 2xl:flex"><BadgePlus size={16} /></div>
       <div className="min-w-0 leading-tight">
-        <div className="whitespace-nowrap font-extrabold tracking-tight text-slate-900">{r.stnkNoPolisi}</div>
-        <div className="max-w-[200px] truncate font-mono text-[11px] text-slate-500">{r.noMesin || <span className="font-sans font-semibold text-amber-600">No. mesin kosong</span>}</div>
+        <Plate no={r.stnkNoPolisi} />
+        <div className="mt-1 max-w-[200px] truncate font-mono text-[11px] text-slate-500">{r.noMesin || <span className="font-sans font-semibold text-amber-600">No. mesin kosong</span>}</div>
       </div>
     </div>
   );
@@ -147,8 +146,8 @@ export default function AdminUnitRequests() {
               <div className="flex flex-col items-start gap-1">
                 {u ? <StatusBadge status={u.status} /> : <span className="text-xs text-slate-300">-</span>}
                 {tab === 'PENDING' && (m.length
-                  ? <span className="inline-flex items-center gap-1 whitespace-nowrap rounded-full bg-rose-50 px-2 py-0.5 text-[11px] font-bold text-rose-700 ring-1 ring-inset ring-rose-200" title={`Perlu dilengkapi: ${m.join(', ')}`}><AlertTriangle size={11} />Kurang {m.length} data</span>
-                  : <span className="inline-flex items-center gap-1 whitespace-nowrap rounded-full bg-emerald-50 px-2 py-0.5 text-[11px] font-bold text-emerald-700 ring-1 ring-inset ring-emerald-200"><CheckCircle2 size={11} />Data lengkap</span>)}
+                  ? <span className="inline-flex items-center gap-1 whitespace-nowrap rounded bg-rose-50 px-1.5 py-0.5 text-xs font-medium text-rose-700" title={`Perlu dilengkapi: ${m.join(', ')}`}><AlertTriangle size={11} />Kurang {m.length} data</span>
+                  : <span className="inline-flex items-center gap-1 whitespace-nowrap rounded bg-emerald-50 px-1.5 py-0.5 text-xs font-medium text-emerald-700"><CheckCircle2 size={11} />Data lengkap</span>)}
               </div>
             );
           } },
@@ -230,7 +229,7 @@ function BulkReviewModal({ action, rows, onClose, onDone }: { action: 'APPROVE' 
         <>
           <p className="text-sm text-slate-600">Motor yang disetujui tercatat sebagai unit resmi di SPK masing-masing.</p>
           {incomplete.length > 0 && (
-            <div className="mt-3 flex gap-3 rounded-2xl bg-amber-50 p-3 text-sm text-amber-800 ring-1 ring-inset ring-amber-200">
+            <div className="mt-3 flex gap-3 rounded-2xl bg-amber-50 p-3 text-sm text-amber-800">
               <AlertTriangle size={18} className="mt-0.5 shrink-0" />
               <div><b>{incomplete.length} motor belum lengkap</b> (No. Mesin / Unit Mekaar) dan akan dilewati: {incomplete.slice(0, 8).map(plateOf).join(', ')}{incomplete.length > 8 ? ', …' : ''}. Lengkapi lewat tombol <b>Lengkapi Data</b> atau <b>Ubah Kantor Mekaar</b> massal.</div>
             </div>
@@ -238,7 +237,7 @@ function BulkReviewModal({ action, rows, onClose, onDone }: { action: 'APPROVE' 
         </>
       ) : (
         <>
-          <div className="flex gap-3 rounded-2xl bg-rose-50 p-3 text-sm text-rose-800 ring-1 ring-inset ring-rose-200">
+          <div className="flex gap-3 rounded-2xl bg-rose-50 p-3 text-sm text-rose-800">
             <AlertTriangle size={18} className="mt-0.5 shrink-0" />
             <div>Unit tambahan akan dihapus dari SPK-nya. Bila sudah tercatat servis, riwayatnya tetap tersimpan di log. Pendaftaran yang ditolak bisa dipulihkan dari tab <b>Ditolak</b>.</div>
           </div>

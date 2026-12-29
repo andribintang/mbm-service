@@ -1,10 +1,9 @@
 import { useMemo, useState, type ReactNode } from 'react';
-import { Area, AreaChart, CartesianGrid, Cell, Legend, Pie, PieChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts';
-import { AlertTriangle, Bike, CheckCircle2, Clock, FileText, XCircle } from 'lucide-react';
+import { AlertTriangle, CheckCircle2, ChevronRight } from 'lucide-react';
 import { useApp, isHORole } from '../../lib/store';
 import { cls, formatLocalDateID, getIncompleteReasons, isoToLocalYMD, pct, todayYMD } from '../../lib/utils';
 import type { Unit } from '../../types';
-import { Modal, PageHeader, ProgressBar, SPKStatusBadge, StatCard } from '../ui';
+import { Modal, PageHeader, ProgressBar, SPKStatusBadge } from '../ui';
 import { UnitTable } from '../units';
 import IncompleteUnitsModal from './IncompleteUnitsModal';
 
@@ -22,7 +21,7 @@ export function KPIDataTableModal({ title, units, groups, note, onClose }: { tit
         <div className="mb-3 flex flex-wrap gap-1.5">
           {[{ key: 'all', label: 'Semua', units } as KpiGroup, ...groups].map((g) => (
             <button key={g.key} type="button" onClick={() => setTab(g.key)}
-              className={cls('rounded-full px-3 py-1 text-xs font-semibold ring-1 transition',
+              className={cls('rounded-lg px-3 py-1.5 text-[13px] font-medium ring-1 transition-colors',
                 tab === g.key ? 'bg-brand-600 text-white ring-brand-600' : 'bg-white text-slate-600 ring-slate-200 hover:bg-slate-50')}>
               {g.label} <span className="tabular-nums opacity-80">({g.units.length.toLocaleString('id-ID')})</span>
             </button>
@@ -190,17 +189,17 @@ export default function AdminDashboard() {
   const pendingUsers = ho ? data.users.filter((u) => u.accountStatus === 'PENDING_APPROVAL').length : 0;
 
   const outstanding = [...spks].filter((s) => s.totalBelumServis > 0).sort((a, b) => b.totalBelumServis - a.totalBelumServis).slice(0, 8);
-  const pie = [
-    { name: 'Sudah Servis', value: sudah.length, color: '#10b981' },
-    { name: 'Gagal Servis', value: gagal.length, color: '#f43f5e' },
-    { name: 'Belum Servis', value: belum.length, color: '#f59e0b' },
+  const segments = [
+    { name: 'Sudah servis', units: sudah, title: 'Sudah Servis', color: 'bg-emerald-500' },
+    { name: 'Gagal servis', units: gagal, title: 'Gagal Servis', color: 'bg-rose-500' },
+    { name: 'Belum servis', units: belum, title: 'Belum Servis', color: 'bg-amber-300' },
   ];
   const delta = servisToday.length - servisYest.length;
 
   const alerts: { tone: 'amber' | 'rose' | 'sky'; text: ReactNode; onClick?: () => void; href?: string }[] = [];
   expiring.forEach((s) => alerts.push({
     tone: daysBetween(today, s.masaBerlaku!) < 0 ? 'rose' : 'amber',
-    text: <>SPK <b>{s.nomorSPK}</b> {daysBetween(today, s.masaBerlaku!) < 0 ? 'sudah lewat masa berlaku' : `berakhir ${daysBetween(today, s.masaBerlaku!) === 0 ? 'hari ini' : `dalam ${daysBetween(today, s.masaBerlaku!)} hari`}`} — <b>{s.totalBelumServis}</b> unit belum servis</>,
+    text: <>SPK <b>{s.nomorSPK}</b> {daysBetween(today, s.masaBerlaku!) < 0 ? 'sudah lewat masa berlaku' : `berakhir ${daysBetween(today, s.masaBerlaku!) === 0 ? 'hari ini' : `dalam ${daysBetween(today, s.masaBerlaku!)} hari`}`}, <b>{s.totalBelumServis}</b> unit belum servis</>,
     onClick: () => setKpi({ title: `Belum Servis SPK ${s.nomorSPK}`, units: units.filter((u) => u.spkId === s.id && u.status === 'BELUM SERVIS') }),
   }));
   if (pendingReq) alerts.push({ tone: 'sky', text: <><b>{pendingReq}</b> motor baru dari mekanik menunggu verifikasi</>, href: '#/requests' });
@@ -223,86 +222,77 @@ export default function AdminDashboard() {
           )}
         </>} />
 
-      {/* Hero ringkas */}
-      <div className="relative mb-4 overflow-hidden rounded-3xl bg-gradient-to-br from-ink-900 via-ink-800 to-brand-900 p-5 text-white shadow-[var(--shadow-lift)] sm:p-6">
-        <div className="pointer-events-none absolute -right-16 -top-16 h-56 w-56 rounded-full bg-brand-600/30 blur-3xl" />
-        <div className="relative grid items-center gap-6 md:grid-cols-[auto_1fr]">
-          <Ring value={progress} />
-          <div className="grid grid-cols-2 gap-4 sm:grid-cols-4">
-            <HeroStat label="Servis hari ini" value={servisToday.length} sub={delta === 0 ? 'sama dgn kemarin' : `${delta > 0 ? '▲' : '▼'} ${Math.abs(delta)} vs kemarin`} subTone={delta >= 0 ? 'text-emerald-300' : 'text-rose-300'} onClick={() => setKpi({ title: 'Servis Hari Ini', units: servisToday })} />
-            <HeroStat label="Kendala hari ini" value={gagalToday.length} sub="kunjungan gagal" onClick={() => setKpi({ title: 'Gagal Servis Hari Ini', units: gagalToday })} />
-            <HeroStat label="Rata-rata 7 hari" value={avg7} sub="unit / hari" />
-            {deadline ? (
-              <HeroStat label="Deadline SPK"
-                value={deadline.daysLeft < 0 ? `Lewat ${-deadline.daysLeft} hari` : deadline.daysLeft === 0 ? 'Hari ini' : `${deadline.daysLeft} hari lagi`}
-                sub={deadline.overdue
-                  ? `${deadline.overdue.toLocaleString('id-ID')} unit lewat masa berlaku SPK`
-                  : `butuh ${deadline.need.toLocaleString('id-ID')} unit/hari · ${onTrack ? 'laju cukup' : 'laju kurang'}`}
-                subTone={onTrack ? 'text-emerald-300' : 'text-rose-300'}
-                title={`SPK aktif terakhir berakhir ${formatLocalDateID(deadline.last)}. ${belum.length.toLocaleString('id-ID')} unit belum servis.${etaDays != null ? ` Dengan laju 7 hari terakhir (${avg7}/hari) perkiraan selesai ${etaDays} hari lagi.` : ''}${deadline.noDate ? ` ${deadline.noDate} unit di SPK tanpa masa berlaku.` : ''}`}
-                onClick={() => setKpi({ title: 'Belum Servis', units: belum })} />
+      <div className="grid grid-cols-1 gap-4 xl:grid-cols-3">
+        {/* Posisi armada: satu batang komposisi + angka yang bisa diklik */}
+        <section className="card flex flex-col overflow-hidden xl:col-span-2">
+          <div className="flex-1 p-5">
+            <div className="flex flex-wrap items-baseline gap-x-3">
+              <span className="text-5xl font-semibold tabular-nums text-slate-900">{progress.toLocaleString('id-ID')}%</span>
+              <span className="text-sm text-slate-600">{nf(sudah.length + gagal.length)} dari {nf(units.length)} unit sudah tertangani, dalam {nf(spks.length)} SPK</span>
+            </div>
+            <div className="mt-5 flex h-4 gap-0.5 overflow-hidden rounded bg-slate-100" role="img" aria-label={segments.map((g) => `${g.name} ${g.units.length}`).join(', ')}>
+              {segments.map((g) => g.units.length > 0 && <div key={g.name} className={g.color} style={{ width: `${(g.units.length / Math.max(1, units.length)) * 100}%` }} />)}
+            </div>
+          </div>
+          <div className="grid grid-cols-2 gap-px border-t border-slate-200 bg-slate-200 sm:grid-cols-3 lg:grid-cols-5">
+            {segments.map((g) => (
+              <StatusCell key={g.name} label={g.name} dot={g.color} value={nf(g.units.length)} sub={`${pct(g.units.length, units.length).toLocaleString('id-ID')}% dari total`} onClick={() => setKpi({ title: g.title, units: g.units })} />
+            ))}
+            {unassigned.length > 0 || !freeUnits.length ? (
+              <StatusCell label="Belum dialokasi" value={nf(unassigned.length)} sub={freeUnits.length ? `+ ${nf(freeUnits.length)} bebas diambil` : 'tanpa cabang bengkel'}
+                onClick={unassigned.length ? () => setKpi({ title: 'Belum Dialokasi', units: unassigned }) : undefined} />
             ) : (
-              <HeroStat label="Estimasi selesai" value={etaDays == null ? '—' : `${etaDays} hari`} sub={`${belum.length.toLocaleString('id-ID')} unit tersisa · laju 7 hari`} />
+              <StatusCell label="Bebas diambil" value={nf(freeUnits.length)} sub="belum diambil bengkel" onClick={() => setKpi({ title: 'Bebas Diambil', units: freeUnits })} />
             )}
+            <StatusCell label="Total unit" value={nf(units.length)} sub={`${nf(spks.length)} SPK`} onClick={() => setKpi({ title: 'Total Unit', units })} className="col-span-2 sm:col-span-2 lg:col-span-1" />
           </div>
-        </div>
-      </div>
+        </section>
 
-      <div className="grid grid-cols-2 gap-3 md:grid-cols-3 xl:grid-cols-5">
-        <StatCard label="Total Unit" value={units.length.toLocaleString('id-ID')} sub={`${spks.length} SPK`} icon={<Bike size={20} />} color="violet" onClick={() => setKpi({ title: 'Total Unit', units })} />
-        <StatCard label="Sudah Servis" value={sudah.length.toLocaleString('id-ID')} sub={`${pct(sudah.length, units.length)}% dari total`} icon={<CheckCircle2 size={20} />} color="emerald" onClick={() => setKpi({ title: 'Sudah Servis', units: sudah })} />
-        <StatCard label="Belum Servis" value={belum.length.toLocaleString('id-ID')} sub={`${pct(belum.length, units.length)}% dari total`} icon={<Clock size={20} />} color="amber" onClick={() => setKpi({ title: 'Belum Servis', units: belum })} />
-        <StatCard label="Gagal Servis" value={gagal.length.toLocaleString('id-ID')} sub={`${pct(gagal.length, units.length)}% dari total`} icon={<XCircle size={20} />} color="rose" onClick={() => setKpi({ title: 'Gagal Servis', units: gagal })} />
-        {unassigned.length > 0 || !freeUnits.length ? (
-          <StatCard label="Belum Dialokasi" value={unassigned.length.toLocaleString('id-ID')} sub={freeUnits.length ? `+ ${freeUnits.length.toLocaleString('id-ID')} bebas diambil` : 'tanpa cabang bengkel'} icon={<FileText size={20} />} color="sky"
-            onClick={unassigned.length ? () => setKpi({ title: 'Belum Dialokasi', units: unassigned }) : undefined} />
-        ) : (
-          <StatCard label="Bebas Diambil" value={freeUnits.length.toLocaleString('id-ID')} sub="belum diambil bengkel" icon={<FileText size={20} />} color="sky"
-            onClick={() => setKpi({ title: 'Bebas Diambil', units: freeUnits })} />
-        )}
-      </div>
+        <section className="card divide-y divide-slate-200 overflow-hidden">
+          <PaceRow label="Servis hari ini" value={nf(servisToday.length)} sub={delta === 0 ? 'sama dengan kemarin' : `${Math.abs(delta)} ${delta > 0 ? 'lebih banyak' : 'lebih sedikit'} dari kemarin`}
+            subTone={delta > 0 ? 'text-emerald-700' : delta < 0 ? 'text-rose-700' : undefined} onClick={() => setKpi({ title: 'Servis Hari Ini', units: servisToday })} />
+          <PaceRow label="Kendala hari ini" value={nf(gagalToday.length)} sub="kunjungan gagal" onClick={() => setKpi({ title: 'Gagal Servis Hari Ini', units: gagalToday })} />
+          <PaceRow label="Rata-rata 7 hari" value={nf(avg7)} sub="unit per hari" />
+          {deadline ? (
+            <PaceRow label="Deadline SPK"
+              value={deadline.daysLeft < 0 ? `Lewat ${-deadline.daysLeft} hari` : deadline.daysLeft === 0 ? 'Hari ini' : `${deadline.daysLeft} hari lagi`}
+              sub={deadline.overdue
+                ? `${nf(deadline.overdue)} unit lewat masa berlaku SPK`
+                : `butuh ${nf(deadline.need)} unit/hari, ${onTrack ? 'laju cukup' : 'laju kurang'}`}
+              subTone={onTrack ? 'text-emerald-700' : 'text-rose-700'}
+              title={`SPK aktif terakhir berakhir ${formatLocalDateID(deadline.last)}. ${nf(belum.length)} unit belum servis.${etaDays != null ? ` Dengan laju 7 hari terakhir (${avg7}/hari) perkiraan selesai ${etaDays} hari lagi.` : ''}${deadline.noDate ? ` ${deadline.noDate} unit di SPK tanpa masa berlaku.` : ''}`}
+              onClick={() => setKpi({ title: 'Belum Servis', units: belum })} />
+          ) : (
+            <PaceRow label="Estimasi selesai" value={etaDays == null ? '-' : `${etaDays} hari`} sub={`${nf(belum.length)} unit tersisa, laju 7 hari`} />
+          )}
+        </section>
 
-      <div className="mt-4 grid gap-4 xl:grid-cols-3">
-        <div className="card p-4 xl:col-span-2">
-          <SectionTitle title="Tren servis 14 hari" sub="Jumlah unit selesai & gagal per hari" />
-          <div className="h-64">
-            <ResponsiveContainer>
-              <AreaChart data={trend} margin={{ left: -20, right: 8, top: 8 }}>
-                <defs>
-                  <linearGradient id="gSvc" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stopColor="#10b981" stopOpacity={0.35} /><stop offset="100%" stopColor="#10b981" stopOpacity={0} /></linearGradient>
-                  <linearGradient id="gFail" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stopColor="#f43f5e" stopOpacity={0.25} /><stop offset="100%" stopColor="#f43f5e" stopOpacity={0} /></linearGradient>
-                </defs>
-                <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="#e2e8f0" />
-                <XAxis dataKey="label" tick={{ fontSize: 11, fill: '#64748b' }} axisLine={false} tickLine={false} />
-                <YAxis allowDecimals={false} tick={{ fontSize: 11, fill: '#64748b' }} axisLine={false} tickLine={false} />
-                <Tooltip contentStyle={TOOLTIP} /><Legend iconType="circle" wrapperStyle={{ fontSize: 12 }} />
-                <Area type="monotone" dataKey="servis" name="Sudah Servis" stroke="#10b981" strokeWidth={2.5} fill="url(#gSvc)" />
-                <Area type="monotone" dataKey="gagal" name="Gagal (kunjungan)" stroke="#f43f5e" strokeWidth={2} fill="url(#gFail)" />
-              </AreaChart>
-            </ResponsiveContainer>
-          </div>
+        <div className="card min-w-0 p-4 xl:col-span-2">
+          <SectionTitle title="Tren servis 14 hari" sub="Jumlah unit selesai dan gagal per hari" />
+          <TrendBars data={trend} today={today} />
         </div>
         <div className="card p-4">
           <SectionTitle title="Perlu perhatian" sub={alerts.length ? `${alerts.length} hal` : 'Semua aman'} />
-          <div className="max-h-64 space-y-2 overflow-y-auto">
+          <div className="max-h-64 divide-y divide-slate-100 overflow-y-auto">
             {alerts.map((a, i) => {
-              const tone = { amber: 'border-amber-200 bg-amber-50 text-amber-900', rose: 'border-rose-200 bg-rose-50 text-rose-900', sky: 'border-sky-200 bg-sky-50 text-sky-900' }[a.tone];
-              const inner = <><AlertTriangle size={15} className="mt-0.5 shrink-0" /><span>{a.text}</span></>;
+              const tone = { amber: 'text-amber-600', rose: 'text-rose-600', sky: 'text-sky-600' }[a.tone];
+              const inner = <><AlertTriangle size={16} className={cls('mt-0.5 shrink-0', tone)} /><span className="flex-1">{a.text}</span><ChevronRight size={16} className="mt-0.5 shrink-0 text-slate-400" /></>;
+              const row = 'flex w-full gap-2.5 py-2.5 text-left text-sm text-slate-700 transition-colors hover:text-slate-900';
               return a.href
-                ? <a key={i} href={a.href} className={`flex gap-2 rounded-xl border p-2.5 text-sm transition hover:brightness-[0.98] ${tone}`}>{inner}</a>
-                : <button key={i} onClick={a.onClick} className={`flex w-full gap-2 rounded-xl border p-2.5 text-left text-sm transition hover:brightness-[0.98] ${tone}`}>{inner}</button>;
+                ? <a key={i} href={a.href} className={row}>{inner}</a>
+                : <button key={i} onClick={a.onClick} className={row}>{inner}</button>;
             })}
-            {!alerts.length && <div className="flex flex-col items-center py-10 text-sm text-slate-400"><CheckCircle2 className="mb-2 text-emerald-400" />Tidak ada yang perlu ditindaklanjuti.</div>}
+            {!alerts.length && <div className="flex flex-col items-center py-10 text-sm text-slate-500"><CheckCircle2 className="mb-2 text-emerald-600" />Tidak ada yang perlu ditindaklanjuti.</div>}
           </div>
         </div>
 
-        <div className="card p-4 xl:col-span-2">
+        <div className="card min-w-0 p-4 xl:col-span-2">
           <SectionTitle title="Target vs Actual per cabang bengkel" />
           <p className="-mt-2 mb-3 text-xs text-slate-500">Target = unit SPK milik cabang + bagian rata unit “bebas diambil” dari SPK yang ditugaskan ke cabang. Actual = unit sudah servis.</p>
           {targets.length ? (
             <div className="overflow-x-auto">
               <table className="min-w-full text-sm">
-                <thead><tr className="text-left text-[11px] uppercase tracking-wide text-slate-500">
+                <thead><tr className="text-left text-xs text-slate-500 [&>th]:font-medium">
                   <th className="py-2 pr-3">Cabang</th><th className="px-3 text-right">Target</th><th className="px-3 text-right">Actual</th>
                   <th className="px-3 text-right">Gagal</th><th className="px-3 text-right">Sisa</th><th className="w-1/3 pl-3">Pencapaian</th>
                 </tr></thead>
@@ -315,7 +305,7 @@ export default function AdminDashboard() {
                       <td className="px-3 text-right font-bold tabular-nums text-emerald-600">{e.actual.toLocaleString('id-ID')}</td>
                       <td className="px-3 text-right tabular-nums text-rose-600">{e.gagal.toLocaleString('id-ID')}</td>
                       <td className="px-3 text-right tabular-nums text-amber-600">{Math.max(0, Math.round((e.target - e.actual - e.gagal) * 10) / 10).toLocaleString('id-ID')}</td>
-                      <td className="pl-3"><div className="flex items-center gap-2"><ProgressBar value={e.pct} /><span className="w-12 text-right text-xs font-bold tabular-nums">{e.pct}%</span></div></td>
+                      <td className="pl-3"><div className="flex items-center gap-2"><ProgressBar value={e.pct} /><span className="w-12 text-right text-xs font-bold tabular-nums">{nf(e.pct)}%</span></div></td>
                     </tr>
                   ))}
                 </tbody>
@@ -324,7 +314,7 @@ export default function AdminDashboard() {
                   <td className="px-3 text-right tabular-nums">{Math.round(totalTarget).toLocaleString('id-ID')}</td>
                   <td className="px-3 text-right tabular-nums text-emerald-600">{totalActual.toLocaleString('id-ID')}</td>
                   <td colSpan={2} />
-                  <td className="pl-3"><div className="flex items-center gap-2"><ProgressBar value={pct(totalActual, totalTarget)} /><span className="w-12 text-right text-xs tabular-nums">{pct(totalActual, totalTarget)}%</span></div></td>
+                  <td className="pl-3"><div className="flex items-center gap-2"><ProgressBar value={pct(totalActual, totalTarget)} /><span className="w-12 text-right text-xs tabular-nums">{nf(pct(totalActual, totalTarget))}%</span></div></td>
                 </tr></tfoot>
               </table>
               {unassigned.length > 0 && <p className="mt-2 text-xs text-amber-700">{unassigned.length.toLocaleString('id-ID')} unit belum dialokasi ke bengkel mana pun (belum masuk target cabang).</p>}
@@ -332,36 +322,11 @@ export default function AdminDashboard() {
           ) : <p className="py-8 text-center text-sm text-slate-400">Belum ada unit yang ditugaskan ke cabang.</p>}
         </div>
         <div className="card p-4">
-          <SectionTitle title="Komposisi status" />
-          <div className="relative h-56">
-            <ResponsiveContainer>
-              <PieChart>
-                <Pie data={pie} dataKey="value" nameKey="name" innerRadius={62} outerRadius={88} paddingAngle={2} stroke="none">
-                  {pie.map((p) => <Cell key={p.name} fill={p.color} />)}
-                </Pie>
-                <Tooltip contentStyle={TOOLTIP} />
-              </PieChart>
-            </ResponsiveContainer>
-            <div className="pointer-events-none absolute inset-0 flex flex-col items-center justify-center">
-              <span className="text-2xl font-extrabold tabular-nums">{units.length.toLocaleString('id-ID')}</span><span className="text-xs text-slate-500">unit</span>
-            </div>
-          </div>
-          <div className="mt-2 space-y-1.5">
-            {pie.map((p) => (
-              <div key={p.name} className="flex items-center gap-2 text-sm">
-                <span className="h-2.5 w-2.5 rounded-full" style={{ background: p.color }} /><span className="flex-1 text-slate-600">{p.name}</span>
-                <b className="tabular-nums">{p.value.toLocaleString('id-ID')}</b><span className="w-12 text-right text-xs text-slate-400">{pct(p.value, units.length)}%</span>
-              </div>
-            ))}
-          </div>
-        </div>
-
-        <div className="card p-4">
           <SectionTitle title="Mekanik teraktif bulan ini" sub="Unit selesai servis" />
           <div className="space-y-2.5">
             {topMechanics.map(([name, n], i) => (
               <div key={name} className="flex items-center gap-3">
-                <span className={cls('flex h-7 w-7 shrink-0 items-center justify-center rounded-full text-xs font-bold', i === 0 ? 'bg-amber-100 text-amber-700' : 'bg-slate-100 text-slate-500')}>{i + 1}</span>
+                <span className={cls('w-5 shrink-0 text-right text-sm tabular-nums', i === 0 ? 'font-semibold text-slate-900' : 'text-slate-500')}>{i + 1}</span>
                 <div className="min-w-0 flex-1">
                   <div className="flex justify-between text-sm"><span className="truncate font-semibold">{name}</span><b className="tabular-nums">{n}</b></div>
                   <ProgressBar value={pct(n, topMechanics[0][1])} className="mt-1 h-1.5" />
@@ -371,13 +336,16 @@ export default function AdminDashboard() {
             {!topMechanics.length && <p className="py-6 text-center text-sm text-slate-400">Belum ada servis bulan ini.</p>}
           </div>
         </div>
+      </div>
+
+      <div className="mt-4 grid grid-cols-1 gap-4 lg:grid-cols-2">
         <div className="card p-4">
           <SectionTitle title="Kendala terbanyak" sub="Alasan gagal servis" />
           <div className="space-y-2.5">
             {topKendala.map(([k, list]) => (
               <button key={k} className="block w-full text-left" onClick={() => setKpi({ title: `Kendala: ${k}`, units: list })}>
                 <div className="flex justify-between text-sm"><span className="truncate">{k}</span><b className="tabular-nums text-rose-600">{list.length}</b></div>
-                <div className="mt-1 h-1.5 overflow-hidden rounded-full bg-slate-100"><div className="h-full rounded-full bg-rose-400" style={{ width: `${pct(list.length, topKendala[0][1].length)}%` }} /></div>
+                <div className="mt-1 h-1.5 overflow-hidden rounded-full bg-slate-100"><div className="h-full rounded-full bg-rose-500" style={{ width: `${pct(list.length, topKendala[0][1].length)}%` }} /></div>
               </button>
             ))}
             {!topKendala.length && <p className="py-6 text-center text-sm text-slate-400">Tidak ada kendala tercatat.</p>}
@@ -388,7 +356,7 @@ export default function AdminDashboard() {
           <div className="max-h-64 space-y-2.5 overflow-y-auto pr-1">
             {byArea.map((a) => (
               <div key={a.name}>
-                <div className="flex justify-between text-xs"><span className="font-semibold">{a.name}</span><span className="tabular-nums text-slate-500">{a.done}/{a.total} · {a.pct}%</span></div>
+                <div className="flex justify-between text-xs"><span className="font-semibold">{a.name}</span><span className="tabular-nums text-slate-500">{a.done}/{a.total} · {nf(a.pct)}%</span></div>
                 <ProgressBar value={a.pct} className="mt-1" />
               </div>
             ))}
@@ -410,7 +378,7 @@ export default function AdminDashboard() {
                   <td className="td">{formatLocalDateID(s.masaBerlaku)}</td>
                   <td className="td"><SPKStatusBadge status={s.statusSPK} /></td>
                   <td className="td font-bold text-amber-600">{s.totalBelumServis}</td>
-                  <td className="td"><div className="flex items-center gap-2"><ProgressBar value={s.completionPercentage} /><span className="text-xs tabular-nums">{s.completionPercentage}%</span></div></td>
+                  <td className="td"><div className="flex items-center gap-2"><ProgressBar value={s.completionPercentage} /><span className="text-xs tabular-nums">{nf(s.completionPercentage)}%</span></div></td>
                 </tr>
               ))}
             </tbody>
@@ -425,38 +393,55 @@ export default function AdminDashboard() {
   );
 }
 
-const TOOLTIP = { borderRadius: 12, border: '1px solid #e2e8f0', boxShadow: '0 8px 24px -12px rgb(15 23 42 / .2)', fontSize: 12 };
+const nf = (n: number) => n.toLocaleString('id-ID');
 
 const daysBetween = (a: string, b: string) => Math.round((Date.parse(b) - Date.parse(a)) / 86400000);
 
 function SectionTitle({ title, sub }: { title: string; sub?: string }) {
-  return <div className="mb-3"><h3 className="font-bold text-slate-900">{title}</h3>{sub && <p className="text-xs text-slate-500">{sub}</p>}</div>;
+  return <div className="mb-3"><h3 className="font-semibold text-slate-900">{title}</h3>{sub && <p className="text-xs text-slate-500">{sub}</p>}</div>;
 }
 
-function HeroStat({ label, value, sub, subTone = 'text-slate-400', onClick, title }: { label: string; value: ReactNode; sub?: string; subTone?: string; onClick?: () => void; title?: string }) {
+function StatusCell({ label, value, sub, dot, onClick, className }: { label: string; value: string; sub: string; dot?: string; onClick?: () => void; className?: string }) {
   return (
-    <button type="button" title={title} disabled={!onClick} onClick={onClick} className="rounded-2xl bg-white/[0.06] p-3 text-left ring-1 ring-white/10 transition enabled:hover:bg-white/10 disabled:cursor-default">
-      <div className="text-[11px] font-semibold uppercase tracking-wider text-slate-400">{label}</div>
-      <div className="mt-0.5 text-2xl font-extrabold tabular-nums">{value}</div>
-      {sub && <div className={cls('text-xs font-medium', subTone)}>{sub}</div>}
+    <button type="button" disabled={!onClick} onClick={onClick} className={cls('bg-white px-4 py-3 text-left transition-colors enabled:hover:bg-slate-50 disabled:cursor-default', className)}>
+      <span className="flex items-center gap-2 text-[13px] text-slate-600">{dot && <i className={cls('h-2.5 w-2.5 shrink-0 rounded-sm', dot)} />}<span className="truncate">{label}</span></span>
+      <span className="mt-0.5 block text-2xl font-semibold tabular-nums text-slate-900">{value}</span>
+      <span className="block truncate text-xs text-slate-500">{sub}</span>
     </button>
   );
 }
 
-/** Cincin progres SVG ringan (tanpa library chart). */
-function Ring({ value }: { value: number }) {
-  const r = 42, c = 2 * Math.PI * r;
+function PaceRow({ label, value, sub, subTone = 'text-slate-500', onClick, title }: { label: string; value: string; sub: string; subTone?: string; onClick?: () => void; title?: string }) {
   return (
-    <div className="flex items-center gap-4">
-      <svg width="110" height="110" viewBox="0 0 110 110" className="-rotate-90">
-        <circle cx="55" cy="55" r={r} fill="none" stroke="rgb(255 255 255 / .12)" strokeWidth="10" />
-        <circle cx="55" cy="55" r={r} fill="none" stroke="url(#ringG)" strokeWidth="10" strokeLinecap="round" strokeDasharray={c} strokeDashoffset={c * (1 - Math.min(100, value) / 100)} style={{ transition: 'stroke-dashoffset .6s ease' }} />
-        <defs><linearGradient id="ringG"><stop offset="0%" stopColor="#34d399" /><stop offset="100%" stopColor="#10b981" /></linearGradient></defs>
-      </svg>
-      <div>
-        <div className="text-4xl font-extrabold tabular-nums">{value}%</div>
-        <div className="text-sm text-slate-400">unit tertangani</div>
+    <button type="button" title={title} disabled={!onClick} onClick={onClick} className="flex w-full items-center justify-between gap-3 px-4 py-3 text-left transition-colors enabled:hover:bg-slate-50 disabled:cursor-default">
+      <span className="min-w-0"><span className="block text-sm font-medium text-slate-700">{label}</span><span className={cls('block text-[13px]', subTone)}>{sub}</span></span>
+      <span className="shrink-0 text-xl font-semibold tabular-nums text-slate-900">{value}</span>
+    </button>
+  );
+}
+
+/** Grafik batang harian ringan (tanpa library chart): selesai & gagal ditumpuk. */
+function TrendBars({ data, today }: { data: { date: string; label: string; servis: number; gagal: number }[]; today: string }) {
+  const peak = Math.max(1, ...data.map((d) => d.servis + d.gagal));
+  return (
+    <>
+      <div className="flex h-52 gap-1 border-b border-slate-300 sm:gap-2">
+        {data.map((d) => (
+          <div key={d.date} title={`${formatLocalDateID(d.date)}: ${d.servis} sudah servis, ${d.gagal} gagal`} className="flex h-full min-w-0 flex-1 flex-col items-center justify-end gap-0.5 rounded-t hover:bg-slate-100">
+            <span className="text-xs tabular-nums text-slate-600">{d.servis + d.gagal || ''}</span>
+            {/* 88% menyisakan ruang untuk angka di atas batang tertinggi */}
+            {d.gagal > 0 && <div className="w-full max-w-9 shrink-0 bg-rose-500" style={{ height: `${(d.gagal / peak) * 88}%` }} />}
+            {d.servis > 0 && <div className="w-full max-w-9 shrink-0 bg-emerald-500" style={{ height: `${(d.servis / peak) * 88}%` }} />}
+          </div>
+        ))}
       </div>
-    </div>
+      <div className="mt-1.5 flex gap-1 sm:gap-2">
+        {data.map((d, i) => <span key={d.date} className={cls('flex min-w-0 flex-1 justify-center text-[11px] tabular-nums sm:text-xs', d.date === today ? 'font-semibold text-slate-900' : 'text-slate-500', i % 2 === 0 && 'max-sm:invisible')}>{d.label}</span>)}
+      </div>
+      <div className="mt-3 flex gap-4 text-[13px] text-slate-600">
+        <span className="flex items-center gap-2"><i className="h-2.5 w-2.5 rounded-sm bg-emerald-500" />Sudah servis</span>
+        <span className="flex items-center gap-2"><i className="h-2.5 w-2.5 rounded-sm bg-rose-500" />Gagal servis</span>
+      </div>
+    </>
   );
 }

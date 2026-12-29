@@ -6,7 +6,7 @@ import { useApp, isHORole } from '../../lib/store';
 import { api } from '../../lib/api';
 import { exportRows, getIncompleteReasons, todayYMD } from '../../lib/utils';
 import type { Unit } from '../../types';
-import { CopyButton, DataTable, Modal } from '../ui';
+import { Plate, CopyButton, DataTable, Modal } from '../ui';
 import { UnitFormModal } from '../units';
 
 const REASONS = ['No Rangka kosong', 'No Mesin kosong', 'Cabang PNM kosong', 'Tahun Null', 'Unit Luar SPK', 'Motor Tambahan'];
@@ -37,7 +37,7 @@ export default function IncompleteUnitsModal({ units, onClose }: { units: Unit[]
           {ho && <button className="btn-primary" onClick={() => setImportOpen(true)}><Upload size={15} />Update via Excel</button>}
         </>}
         columns={[
-          { key: 'stnkNoPolisi', header: 'No. Polisi', render: (u) => <span className="inline-flex items-center gap-1 font-bold">{u.stnkNoPolisi}<CopyButton text={u.stnkNoPolisi} /></span> },
+          { key: 'stnkNoPolisi', header: 'No. Polisi', render: (u) => <span className="inline-flex items-center gap-1"><Plate no={u.stnkNoPolisi} /><CopyButton text={u.stnkNoPolisi} /></span> },
           { key: 'noMesin', header: 'No. Mesin', render: (u) => <span className="inline-flex items-center gap-1">{u.noMesin || '-'}<CopyButton text={u.noMesin} /></span> },
           { key: 'noRangka', header: 'No. Rangka' },
           { key: 'nomorSPK', header: 'SPK' },

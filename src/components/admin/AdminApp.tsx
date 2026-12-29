@@ -72,59 +72,59 @@ export default function AdminApp({ onOpenPublic }: { onOpenPublic: () => void })
   return (
     <div className="flex h-full">
       {/* Sidebar */}
-      <aside className={cls('fixed inset-y-0 left-0 z-40 flex w-64 flex-col bg-ink-900 text-slate-400 transition-transform lg:static lg:translate-x-0', sideOpen ? 'translate-x-0' : '-translate-x-full')}>
+      <aside className={cls('fixed inset-y-0 left-0 z-40 flex w-64 flex-col border-r border-slate-200 bg-white text-slate-600 transition-transform lg:static lg:translate-x-0', sideOpen ? 'translate-x-0' : '-translate-x-full')}>
         <div className="flex items-center gap-3 px-4 pb-4 pt-5">
-          {s.logoIconUrl ? <img src={s.logoIconUrl} className="h-10 w-10 rounded-xl bg-white object-contain p-1" /> :
-            <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-gradient-to-br from-brand-500 to-brand-800 text-xs font-black text-white shadow-lg shadow-brand-900/40">MBM</div>}
+          {s.logoIconUrl ? <img src={s.logoIconUrl} className="h-10 w-10 rounded-xl object-contain" /> :
+            <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-brand-600 text-xs font-bold text-white">MBM</div>}
           <div className="min-w-0">
-            <div className="truncate font-extrabold tracking-tight text-white">{s.shortName || 'MBM Service'}</div>
-            <div className="truncate text-[11px] text-slate-500">{s.companyName || 'PT Bintang Motor'}</div>
+            <div className="truncate font-semibold text-slate-900">{s.shortName || 'MBM Service'}</div>
+            <div className="truncate text-xs text-slate-500">{s.companyName || 'PT Bintang Motor'}</div>
           </div>
-          <button className="ml-auto text-slate-400 lg:hidden" onClick={() => setSideOpen(false)}><X size={20} /></button>
+          <button aria-label="Tutup menu" className="ml-auto rounded-lg p-1.5 text-slate-500 hover:bg-slate-100 lg:hidden" onClick={() => setSideOpen(false)}><X size={20} /></button>
         </div>
         <nav className="flex-1 overflow-y-auto px-3 pb-3">
           {groups.map((g) => (
             <div key={g} className="mb-3">
-              <div className="px-3 pb-1 pt-2 text-[10px] font-bold uppercase tracking-[0.14em] text-slate-600">{g}</div>
+              <div className="px-3 pb-1 pt-2 text-xs font-medium text-slate-500">{g}</div>
               {menus.filter((m) => m.group === g).map((m) => (
                 <button key={m.id} onClick={() => setMenu(m.id)}
-                  className={cls('group relative flex w-full items-center gap-3 rounded-xl px-3 py-2 text-sm font-medium transition',
-                    active === m.id ? 'bg-white/[0.07] text-white' : 'hover:bg-white/[0.04] hover:text-slate-200')}>
-                  {active === m.id && <span className="absolute inset-y-2 left-0 w-0.5 rounded-full bg-brand-500" />}
-                  <m.icon size={17} className={active === m.id ? 'text-brand-500' : ''} />
+                  className={cls('flex w-full items-center gap-3 rounded-lg px-3 py-2 text-left text-sm transition-colors',
+                    active === m.id ? 'bg-brand-50 font-semibold text-brand-700' : 'font-medium hover:bg-slate-100 hover:text-slate-900')}>
+                  <m.icon size={17} className={active === m.id ? 'text-brand-600' : 'text-slate-400'} />
                   <span className="truncate">{m.label}</span>
-                  {!!badge[m.id] && <span className="ml-auto rounded-full bg-brand-600 px-1.5 py-px text-[10px] font-bold text-white">{badge[m.id]}</span>}
+                  {!!badge[m.id] && <span className="ml-auto rounded bg-brand-600 px-1.5 py-px text-[11px] font-semibold tabular-nums text-white">{badge[m.id]}</span>}
                 </button>
               ))}
             </div>
           ))}
-          <button onClick={onOpenPublic} className="mt-1 flex w-full items-center gap-3 rounded-xl border border-white/10 px-3 py-2 text-sm font-medium hover:bg-white/[0.04] hover:text-white">
-            <MonitorPlay size={17} />Public Dashboard
+          <button onClick={onOpenPublic} className="mt-1 flex w-full items-center gap-3 rounded-lg border border-slate-200 px-3 py-2 text-sm font-medium hover:bg-slate-100 hover:text-slate-900">
+            <MonitorPlay size={17} className="text-slate-400" />Dashboard Publik
           </button>
           {s.adminHoWhatsapp && (
             <a href={waLink(s.adminHoWhatsapp, 'Halo Admin HO MBM Service, saya butuh bantuan.')} target="_blank" rel="noreferrer"
-              className="mt-1 flex w-full items-center gap-3 rounded-xl px-3 py-2 text-sm font-medium text-emerald-400 hover:bg-white/[0.04]">
+              className="mt-1 flex w-full items-center gap-3 rounded-xl px-3 py-2 text-sm font-medium text-emerald-700 hover:bg-slate-100">
               <MessageCircle size={17} />Bantuan Admin HO
             </a>
           )}
         </nav>
-        <button onClick={() => setProfileOpen(true)} className="m-3 flex items-center gap-3 rounded-xl bg-white/[0.04] p-2.5 text-left hover:bg-white/[0.07]">
-          <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-gradient-to-br from-slate-600 to-slate-800 font-bold text-white ring-2 ring-white/10">{user!.displayName[0]?.toUpperCase()}</div>
+        <button onClick={() => setProfileOpen(true)} className="flex items-center gap-3 border-t border-slate-200 px-5 py-3 text-left transition-colors hover:bg-slate-50">
+          <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-slate-200 text-sm font-semibold text-slate-700">{user!.displayName[0]?.toUpperCase()}</div>
           <div className="min-w-0">
-            <div className="truncate text-sm font-semibold text-white">{user!.displayName}</div>
-            <div className="truncate text-[11px] text-slate-500">{ROLE_LABEL[user!.role]}{user!.branchName ? ` · ${user!.branchName}` : ''}</div>
+            <div className="truncate text-sm font-semibold text-slate-900">{user!.displayName}</div>
+            <div className="truncate text-xs text-slate-500">{ROLE_LABEL[user!.role]}{user!.branchName ? ` · ${user!.branchName}` : ''}</div>
           </div>
         </button>
       </aside>
-      {sideOpen && <div className="fixed inset-0 z-30 bg-slate-950/50 backdrop-blur-[2px] lg:hidden" onClick={() => setSideOpen(false)} />}
+      {sideOpen && <div className="fixed inset-0 z-30 bg-slate-900/50 lg:hidden" onClick={() => setSideOpen(false)} />}
 
       <div className="flex min-w-0 flex-1 flex-col">
-        <header className="sticky top-0 z-20 flex h-14 items-center gap-2 border-b border-slate-200/70 bg-white/80 px-4 backdrop-blur-md lg:px-6">
-          <button className="-ml-1 rounded-lg p-1.5 hover:bg-slate-100 lg:hidden" onClick={() => setSideOpen(true)}><Menu size={22} /></button>
-          <div className="min-w-0">
-            <div className="truncate text-sm font-bold text-slate-900">{menus.find((m) => m.id === active)?.label}</div>
-            <div className="hidden text-[11px] text-slate-400 sm:block">{menus.find((m) => m.id === active)?.group}</div>
-          </div>
+        <header className="sticky top-0 z-20 flex h-14 items-center gap-2 border-b border-slate-200 bg-white px-4 lg:px-6">
+          <button aria-label="Buka menu" className="-ml-1 rounded-lg p-2 hover:bg-slate-100 lg:hidden" onClick={() => setSideOpen(true)}><Menu size={22} /></button>
+          <nav aria-label="Lokasi" className="flex min-w-0 items-center gap-2 text-sm">
+            <span className="hidden text-slate-500 sm:inline">{menus.find((m) => m.id === active)?.group}</span>
+            <span className="hidden text-slate-300 sm:inline">/</span>
+            <span className="truncate font-medium text-slate-900">{menus.find((m) => m.id === active)?.label}</span>
+          </nav>
           <div className="ml-auto flex items-center gap-1">
             <button title="Muat ulang data" onClick={() => refresh()} className="rounded-lg p-2 text-slate-500 hover:bg-slate-100">
               <RefreshCw size={18} className={loading ? 'animate-spin' : ''} />
@@ -178,7 +178,7 @@ function NotificationBell({ onNavigate }: { onNavigate: (menu: string) => void }
   const unread = list.filter((n) => !n.readBy.includes(user!.uid));
   return (
     <div className="relative">
-      <button onClick={() => setOpen(!open)} className="relative rounded-lg p-2 text-slate-500 hover:bg-slate-100">
+      <button title="Notifikasi" aria-label="Notifikasi" onClick={() => setOpen(!open)} className="relative rounded-lg p-2 text-slate-500 hover:bg-slate-100">
         <Bell size={18} />
         {unread.length > 0 && <span className="absolute right-1 top-1 flex h-4 min-w-4 items-center justify-center rounded-full bg-rose-600 px-1 text-[10px] font-bold text-white">{unread.length > 99 ? '99+' : unread.length}</span>}
       </button>
