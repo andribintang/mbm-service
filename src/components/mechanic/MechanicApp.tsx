@@ -1,5 +1,5 @@
 import { InstallAppBanner, InstallAppButton } from '../InstallApp';
-import { useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Home, FileText, ScanLine, History, User as UserIcon, ChevronLeft, Camera, ImageUp, Search, CheckCircle2, XCircle, Phone,
   MessageCircle, MoveRight, Wrench, AlertTriangle, LogOut, Loader2, ChevronRight, BadgePlus, X, Clock3,
@@ -21,11 +21,33 @@ type Screen =
 
 export default function MechanicApp() {
   // Pintasan ikon aplikasi (tekan lama ikon → "Scan Plat") membuka /?screen=scan
-  const [stack, setStack] = useState<Screen[]>(() => [new URLSearchParams(window.location.search).get('screen') === 'scan' ? { name: 'scan' } : { name: 'home' }]);
+  const [stack, setStack] = useState<Screen[]>(() => new URLSearchParams(window.location.search).get('screen') === 'scan' ? [{ name: 'home' }, { name: 'scan' }] : [{ name: 'home' }]);
   const cur = stack[stack.length - 1];
-  const push = (s: Screen) => setStack((st) => [...st, s]);
-  const back = () => setStack((st) => (st.length > 1 ? st.slice(0, -1) : st));
-  const tab = (s: Screen) => setStack([s]);
+
+  // Tombol / gestur Kembali HP mundur satu layar, bukan keluar aplikasi: tiap layar punya satu entri riwayat
+  // browser bertanda kedalamannya. mbmDepth juga dibaca aplikasi Android (mobile/.../MainActivity.java).
+  useEffect(() => {
+    if (window.history.state?.mbmDepth !== stack.length) {
+      window.history.replaceState({ mbmDepth: 1 }, '');
+      for (let d = 2; d <= stack.length; d++) window.history.pushState({ mbmDepth: d }, '');
+    }
+    const onPop = (e: PopStateEvent) => setStack((st) => st.slice(0, Math.max(1, e.state?.mbmDepth ?? 1)));
+    window.addEventListener('popstate', onPop);
+    return () => window.removeEventListener('popstate', onPop);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+  /** Ganti tumpukan layar, lalu samakan jumlah entri riwayat browser. */
+  const go = (next: Screen[]) => {
+    const diff = next.length - stack.length;
+    if (diff > 0) window.history.pushState({ mbmDepth: next.length }, '');
+    else if (diff < 0) window.history.go(diff);
+    setStack(next);
+  };
+  const push = (s: Screen) => go([...stack, s]);
+  const back = () => { if (stack.length > 1) window.history.back(); };
+  // Beranda selalu menjadi dasar: Kembali dari tab lain menuju Beranda dulu
+  const tab = (s: Screen) => go(s.name === 'home' ? [s] : [{ name: 'home' }, s]);
+  const activeTab = stack.map((s) => s.name).filter((n) => ['home', 'spks', 'scan', 'history', 'profile'].includes(n)).pop()!;
   const replace = (s: Screen) => setStack((st) => [...st.slice(0, -1), s]);
 
   return (
@@ -43,7 +65,7 @@ export default function MechanicApp() {
         {cur.name === 'history' && <MechanicHistory />}
         {cur.name === 'profile' && <MechanicProfile />}
       </div>
-      <MechanicBottomNav active={stack[0].name} onTab={tab} />
+      <MechanicBottomNav active={activeTab} onTab={tab} />
     </div>
   );
 }

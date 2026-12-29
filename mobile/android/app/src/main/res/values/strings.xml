@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">MBM Service</string>
+    <string name="download_in_browser">Buka MBM Service lewat browser untuk mengunduh berkas ini.</string>
+</resources>

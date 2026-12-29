@@ -1,0 +1,16 @@
+{
+  "name": "mbm-service-mobile",
+  "private": true,
+  "version": "1.0.0",
+  "versionCode": 1,
+  "description": "Aplikasi Android MBM Service untuk mekanik (Capacitor)",
+  "scripts": {
+    "sync": "cap sync android",
+    "build:apk": "bash build-apk.sh"
+  },
+  "dependencies": {
+    "@capacitor/android": "^8.0.0",
+    "@capacitor/cli": "^8.0.0",
+    "@capacitor/core": "^8.0.0"
+  }
+}
