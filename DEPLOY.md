@@ -211,7 +211,7 @@ gunzip -c /var/backups/mbm-service/mbm_YYYY-MM-DD_HHMM.sql.gz | mysql -u mbm_use
 bash /var/www/mbm-service/deploy/update.sh
 ```
 
-Skrip ini: `git pull` → `npm ci` → `npm run build` → migrasi (aman diulang) → `pm2 reload` → cek `/api/health`. Jika build/migrasi/health check gagal, kode otomatis dikembalikan ke versi sebelumnya.
+Skrip ini membangun versi baru di folder terpisah (`/var/www/mbm-service-build`), menjalankan migrasi (aman diulang), lalu menukarnya ke folder aplikasi, `pm2 reload`, dan cek `/api/health`. Aplikasi yang berjalan tidak tersentuh sampai versi baru siap. Jika build/migrasi gagal, tidak ada yang berubah; jika versi baru tidak sehat, versi sebelumnya (`/var/www/mbm-service-prev`) langsung dipasang kembali.
 
 ### Deploy otomatis (disarankan)
 

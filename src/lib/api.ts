@@ -24,7 +24,8 @@ export async function api<T = any>(path: string, opts: { method?: string; body?:
   let data: any = null;
   try { data = await res.json(); } catch { /* non json */ }
   if (!res.ok) {
-    if (res.status === 401 && token) {
+    // Hanya bila token yang ditolak masih dipakai (bisa sudah diganti saat permintaan berjalan)
+    if (res.status === 401 && token && token === getToken()) {
       setToken(null);
       window.dispatchEvent(new Event('mbm:logout'));
     }

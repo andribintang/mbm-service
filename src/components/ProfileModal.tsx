@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { LogOut } from 'lucide-react';
 import { useApp } from '../lib/store';
-import { api } from '../lib/api';
+import { api, setToken } from '../lib/api';
 import { ROLE_LABEL } from '../types';
 import { Field, Modal } from './ui';
 
@@ -16,7 +16,11 @@ export function ProfileModal({ onClose }: { onClose: () => void }) {
     if (r) setUser(r.user);
   };
   const changePw = async () => {
-    const r = await run(() => api('/auth/change-password', { body: { oldPassword: oldPw, newPassword: newPw } }), 'Password diubah');
+    const r = await run(async () => {
+      const out = await api<{ token?: string }>('/auth/change-password', { body: { oldPassword: oldPw, newPassword: newPw } });
+      if (out.token) setToken(out.token); // token lama tidak berlaku lagi setelah password diganti
+      return out;
+    }, 'Password diubah. Perangkat lain otomatis keluar.');
     if (r) { setOldPw(''); setNewPw(''); }
   };
   return (
