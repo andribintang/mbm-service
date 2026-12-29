@@ -12,7 +12,6 @@ export default defineConfig({
         // Pustaka dipisah dari kode aplikasi: setelah update, perangkat tidak perlu mengunduhnya lagi
         manualChunks(id) {
           if (/node_modules\/(react|react-dom|scheduler)\//.test(id)) return 'react';
-          if (/node_modules\/(recharts|d3-[^/]+|victory-vendor|@reduxjs|react-redux|immer|reselect|es-toolkit|decimal\.js-light|use-sync-external-store|eventemitter3|tiny-invariant)\//.test(id)) return 'charts';
         },
       },
     },
