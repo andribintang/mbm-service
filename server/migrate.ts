@@ -9,6 +9,27 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 
+/** Indeks tambahan untuk tabel yang sudah ada (MySQL 8 tidak punya CREATE INDEX IF NOT EXISTS). */
+const INDEXES: [table: string, name: string, cols: string][] = [
+  ['service_logs', 'idx_slog_unit', 'unitId'],
+  ['service_logs', 'idx_slog_branch_time', 'branchId, timestamp'],
+  ['activity_logs', 'idx_alog_branch_time', 'branchId, timestamp'],
+  ['unit_movement_logs', 'idx_mlog_branch_time', 'branchId, changedAt'],
+];
+async function ensureIndexes(conn: mysql.Connection) {
+  for (const [table, name, cols] of INDEXES) {
+    const [rows] = await conn.query('SELECT 1 FROM information_schema.STATISTICS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = ? AND INDEX_NAME = ? LIMIT 1', [table, name]);
+    if ((rows as any[]).length) continue;
+    try {
+      await conn.query(`CREATE INDEX ${name} ON ${table} (${cols})`);
+      console.log(`✔ Indeks ${name} dibuat.`);
+    } catch (e: any) {
+      // Indeks hanya mempercepat; kegagalannya tidak boleh membatalkan deploy
+      console.warn(`• Indeks ${name} dilewati: ${e.message}`);
+    }
+  }
+}
+
 async function main() {
   const conn = await mysql.createConnection({
     // Socket Unix (disarankan di VPS): tanpa TCP, aman untuk auth caching_sha2_password MySQL 8
@@ -27,6 +48,7 @@ async function main() {
   const sql = fs.readFileSync(fileSql, 'utf8');
   await conn.query(sql);
   console.log('✔ Skema database siap.');
+  await ensureIndexes(conn);
 
   const email = (process.env.SEED_ADMIN_EMAIL || '').trim().toLowerCase();
   const password = process.env.SEED_ADMIN_PASSWORD || '';

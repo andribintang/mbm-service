@@ -7,7 +7,8 @@ module.exports = {
       cwd: '/var/www/mbm-service',
       instances: 1,
       exec_mode: 'fork',
-      env: { NODE_ENV: 'production', PORT: 3010 },
+      // Batas heap di bawah max_memory_restart: Node membersihkan memori lebih awal, bukan di-restart PM2
+      env: { NODE_ENV: 'production', PORT: 3010, NODE_OPTIONS: '--max-old-space-size=320' },
       max_memory_restart: '512M',
       time: true,
     },

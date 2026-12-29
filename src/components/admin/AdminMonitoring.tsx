@@ -32,12 +32,13 @@ export default function AdminMonitoring() {
 
   const branchProgress = useMemo(() => {
     const m = new Map<string, { name: string; total: number; done: number; today: number }>();
+    const todaySet = new Set(servisToday);
     for (const u of units) {
       const k = u.branchName || 'Belum dialokasi';
       const e = m.get(k) || { name: k, total: 0, done: 0, today: 0 };
       e.total++;
       if (u.status !== 'BELUM SERVIS') e.done++;
-      if (servisToday.includes(u)) e.today++;
+      if (todaySet.has(u)) e.today++;
       m.set(k, e);
     }
     return [...m.values()].sort((a, b) => pct(b.done, b.total) - pct(a.done, a.total));
