@@ -121,7 +121,7 @@ function BulkBranchModal({ units, onClose }: { units: Unit[]; onClose: () => voi
       footer={<><button className="btn-secondary" onClick={onClose}>Batal</button><button className="btn-primary" disabled={!changing.length} onClick={submit}><Building2 size={15} />Simpan ({changing.length} unit)</button></>}>
       <div className="space-y-3 text-sm">
         <div className="rounded-xl bg-slate-50 p-3">
-          <div className="mb-1 text-[11px] font-bold uppercase tracking-wide text-slate-500">Cabang saat ini</div>
+          <div className="mb-1 text-[11px] font-medium text-slate-500">Cabang saat ini</div>
           <div className="flex flex-wrap gap-1.5">{from.map(([k, n]) => <span key={k} className="chip bg-white text-slate-700 ring-1 ring-inset ring-slate-200">{k}: {n}</span>)}</div>
         </div>
         <Field label="Cabang Bengkel tujuan">
